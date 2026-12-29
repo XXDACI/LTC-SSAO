@@ -1,0 +1,95 @@
+# LTC + SSAO 开发路线图
+
+| 阶段 | 内容 | 状态 |
+| --- | --- | --- |
+| 0 | 代码架构重构 | 已完成 |
+| 1 | Dear ImGui Docking 三窗编辑器、离屏视口和 Debug Log 参数控制 | 已完成 |
+| 2 | [UE 风格相机](README.md#自由相机)，按住视口右键时启用 WASD、鼠标观察和滚轮调速 | 已完成 |
+| 2.1 | 相机操作优化，含可调视野与灵敏度、Walk/Fly、Q/E、Raw Input 和帧时间图 | 已实现，手感待反馈 |
+| 3 | [固定材质、移动面光源](README.md#移动面光源)，移除独立颜色动画，支持暂停、定位与预设回读 | 已完成 |
+| 4 | [核对 LTC 拟合表、积分与参考结果](README.md#phase-4-光照校验)，修正地板提亮和半球裁剪 | 已完成 |
+| 5 | [PBR 材质系统、地板材质导入、法线贴图与 POM](#phase-5) | 已完成 |
+| 6 | [Fresnel 与能量守恒](#phase-6) | 已完成，保留有限灯拟合误差说明 |
+| 7 | [面光源参数与变换，含形状切换和左右旋转](#phase-7) | 已完成 |
+| 8 | HDR / Tone Mapping / Post Processing，含[暗部色带](#phase-8) | 已完成 |
+| 9 | [运行时模型加载](#phase-9) | 已完成，首版静态 OBJ |
+| 9.1 | [模型初始落点、独立取景与相机默认速度](#phase-91) | 已完成 |
+| 10 | 模型管理界面，选择、替换、清除 | 已有，11.1 复测通过 |
+| 11 | 模型变换，支持位置调整与替换后复位 | 已有，11.1 复测通过 |
+| 11.1 | [视口 Transform Gizmo](#phase-111) | 八项必做已完成，六项可选功能推迟 |
+| 12 | G-Buffer 与延迟渲染 | 待开发 |
+| 13 | SSAO | 待开发 |
+| 14 | SSAO 与 LTC 集成，模型加载后自动参与 SSAO | 待开发 |
+| 15 | 调试可视化 | 待开发 |
+| 16 | Monte Carlo 参考渲染 | 待开发 |
+| 17 | GPU 性能分析 | 待开发 |
+| 18 | 多面光源 | 待开发 |
+| 19 | 面光源软阴影 | 待开发 |
+
+## Phase 5
+
+- [x] **PBR 材质基础**。共用 Base Color、Metallic、Roughness 和 F0 参数，支持材质预设、Debug Log 命令和旧场景预设回读。
+- [x] **地板材质选择与导入**。保留纯色地板，提供内置可平铺材质。允许从本机选择、替换和清除自定义贴图，支持 Base Color、Normal、Roughness、Metallic、AO 和 Height。缺少可选贴图时使用默认参数。
+- [x] **法线贴图（Normal Mapping）**。在 LTC 光照中使用纹理提供的表面朝向，支持开关、法线强度、UV 平铺和偏移。
+- [x] **视差遮蔽映射（Parallax Occlusion Mapping，POM）**。通过高度贴图表现斜视时的砖缝和纹理深度。提供独立开关和高度缩放。缺少高度图或关闭 POM 时保留法线贴图效果。保持地板网格和碰撞形状不变。
+- [x] **面板与验证**。在 Control Panel 的 Floor Material 中提供上述控制，数值和开关同步到 Debug Log，保存及恢复材质配置。固定材质和照明，分别对比平面、仅法线、法线加 POM。再移动灯光检查高光，低角度横移相机检查视差。
+
+## Phase 6
+
+- [x] 补齐与原始等角 LTC 矩阵配套的 Schlick 幅度，按实际半球覆盖分配镜面与漫反射，保留材质贴图。
+- [x] Floor Material 开关、material.fresnel 命令、LTC6 存档及旧版兼容。
+- [x] 同机位对照、12 组线性参考、126 组平坦表面白炉回归，记录掠射角的近似误差。见 [验证结果](Docs/Phase6/fresnel-check.csv)。
+
+### Phase 6.1  远景反光修正
+
+- [x] 拆分有限面光源的 Schlick 方向分布，按缩小后的法线分散程度过滤镜面反光。支持 Refine 开关与 LTC7 预设。
+- [x] 验证同方向距离变化、移灯、固定高度后退和低灯反例。见[数值](Docs/Phase6.1/reflection.csv)与[实景对照](Docs/Phase6.1/wood-comparison.png)。
+
+- [x] 木地板方案 A。调节底色、粗糙度和 F0，保持零补光。新增 Albedo gain 与 LTC8 兼容读写。[同机位对照](Docs/Wood/comparison.png)
+
+## Phase 7
+
+- [x] **六种面光源**。矩形、圆盘、椭圆、三角形、正多边形和实心五角星。圆盘和椭圆为 32 边近似。支持尺寸、边数、星形内外半径控制。
+- [x] **旋转**。Yaw、Pitch、Roll 和 Reset rotation，保留独立平移动画。
+- [x] **光照联动**。共享轮廓、星形分区积分、单面发光与三次裁剪。面板、命令、LTC9 及旧档兼容。
+- [x] **验证**。Scene → Star demo。[形状对照](Docs/Phase7/shapes.png) · [旋转与粗糙度](Docs/Phase7/rotation.png) · [24 组积分](Docs/Phase7/shape-integrals.csv)。
+
+## Phase 8
+
+- [x] **HDR 与后处理**。灯板和地板写入线性 RGBA16F，由独立全屏 pass 完成曝光、色调映射和 Gamma 2.2 编码，最后输出 SDR 8-bit。
+- [x] **面板与预设**。Exposure、Reinhard / ACES fit / Linear、Reset post、LTC10 保存及 LTC1–9 回读。[面板](Docs/Phase8/panel.png) · [同机位木地板对照](Docs/Phase8/tones.png)
+- [x] **消除地板反光暗部的可见色带（Color Banding）**。默认开启静态 IGN，配合三角分布和原生 DPI 渲染。[同灰段复测](Docs/Phase8/revision.png)从初版最长 62 像素降到 10 像素。在 View 或 Debug Log 输入命令切换。同机位 8×8 块均值的平均绝对误差由 0.16248 降至 0.02071 级。连续静帧一致，未照亮区域保持黑色。显示设备与压缩链路仍可能引入色带。[放大对比](Docs/Phase8/compare.png)
+
+## Phase 9
+
+- [x] 运行时导入静态 Wavefront OBJ，合并分组、三角化、法线补算、GPU 索引绘制。独立的纯色模型材质接入现有 LTC 和 HDR。示例入口为 Scene → Model demo。
+- [x] Debug Log 支持 model.load、model.info、model.view、model.color、model.roughness 和 model.clear。失败保留当前模型，Phase 9.1 起由用户主动取景。LTC10 不保存模型。
+- [x] [编辑器实测](Docs/Phase9/editor.png) · [光照与机位](Docs/Phase9/compare.png) · [粗糙度和颜色](Docs/Phase9/material.png)。模型管理面板和手动变换已在 Phase 10、11 完成，SSAO 见 Phase 13。
+
+### Phase 9.1
+
+- [x] 成功加载或替换后，底面中心落在 (0, 0, 2)。普通导入保留场景设置，示例使用侧后方的灯。加载和清除保留相机全部设置。
+- [x] [Scene → Focus model 与 model.view](Docs/Phase9/focus.png) 单独取景，保留用户视野、速度、模式与鼠标设置。相机启动和重置速度为 20。
+- [x] 通过自定义机位、替换、清除、30° 窄视野、菜单输入与 GPU 画面对照。模型管理和变换已在 Phase 10、11 完成。[当前没有地面投影](Docs/Phase9/shadow.png)，面光源软阴影仍为 Phase 19。
+
+## Phase 11.1
+
+- [x] 11.1.1 集成 ImGuizmo，复用编辑器视口、相机和模型数据。
+- [x] 11.1.2 可见像素拾取，点空白取消。
+- [x] 11.1.3 世界轴移动和双轴平面移动。
+- [x] 11.1.4 三轴旋转。
+- [x] 11.1.5 等比缩放。
+- [x] 11.1.6 视口工具栏。
+- [x] 11.1.7 W/E/R、Space、F、Esc 和右键飞行隔离，Ctrl + Shift + R 全部重置。
+- [x] 11.1.8 面板数值双向同步。[操作指南](README.md#phase-111--在视口里摆放模型) · [实测图](Docs/Phase11.1/modes.png)
+
+以下六项推迟，暂不实现（2026-12-29 由用户决定）。编号保持不变，Phase 11 到此收尾。
+
+> **提醒**：Phase 19 完成后，提醒用户逐项决定这六项是否还要做。
+
+- [ ] 11.1.9 World / Local 切换（推迟）
+- [ ] 11.1.10 Snapping（推迟）
+- [ ] 11.1.11 Ground Lock（推迟）
+- [ ] 11.1.12 Selection Outline（推迟）
+- [ ] 11.1.13 Undo / Redo（推迟）
+- [ ] 11.1.14 隐藏操作工具的展示模式（推迟）

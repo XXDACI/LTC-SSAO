@@ -1,0 +1,7 @@
+/.vs/
+/build/
+/presets/
+/ltc-layout.ini
+*.vcxproj.user
+*.suo
+*.VC.db

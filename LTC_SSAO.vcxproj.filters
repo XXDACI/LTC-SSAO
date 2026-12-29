@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+    <Filter Include="Assets" />
+    <Filter Include="Assets\LTC" />
+    <Filter Include="Camera" />
+    <Filter Include="Tests" />
+    <Filter Include="ImGui" />
+    <Filter Include="Core" />
+    <Filter Include="Debug" />
+    <Filter Include="Graphics" />
+    <Filter Include="Input" />
+    <Filter Include="Renderer" />
+    <Filter Include="Scene" />
+    <Filter Include="Shaders" />
+    <Filter Include="Shaders\LTC" />
+  </ItemGroup>
+  <ItemGroup>
+    <Image Include="Assets\LTC\ltc_amp.dds"><Filter>Assets\LTC</Filter></Image>
+    <Image Include="Assets\LTC\ltc_schlick.dds"><Filter>Assets\LTC</Filter></Image>
+    <Image Include="Assets\LTC\ltc_fresnel.dds"><Filter>Assets\LTC</Filter></Image>
+    <Image Include="Assets\LTC\ltc_mat.dds"><Filter>Assets\LTC</Filter></Image>
+    <ClCompile Include="Camera\Camera.cpp"><Filter>Camera</Filter></ClCompile>
+    <ClInclude Include="Camera\Camera.h"><Filter>Camera</Filter></ClInclude>
+    <ClCompile Include="Core\Application.cpp"><Filter>Core</Filter></ClCompile>
+    <ClInclude Include="Core\Application.h"><Filter>Core</Filter></ClInclude>
+    <ClCompile Include="Debug\CommandParser.cpp"><Filter>Debug</Filter></ClCompile>
+    <ClInclude Include="Debug\CommandParser.h"><Filter>Debug</Filter></ClInclude>
+    <ClCompile Include="Debug\DebugConsole.cpp"><Filter>Debug</Filter></ClCompile>
+    <ClInclude Include="Debug\DebugConsole.h"><Filter>Debug</Filter></ClInclude>
+    <ClCompile Include="Dependencies\imgui\imgui.cpp"><Filter>ImGui</Filter></ClCompile>
+    <ClCompile Include="Dependencies\imgui\imgui_draw.cpp"><Filter>ImGui</Filter></ClCompile>
+    <ClCompile Include="Dependencies\imgui\imgui_tables.cpp"><Filter>ImGui</Filter></ClCompile>
+    <ClCompile Include="Dependencies\imgui\imgui_widgets.cpp"><Filter>ImGui</Filter></ClCompile>
+    <ClCompile Include="Dependencies\imgui\backends\imgui_impl_glut.cpp"><Filter>ImGui</Filter></ClCompile>
+    <ClCompile Include="Dependencies\imgui\backends\imgui_impl_opengl3.cpp"><Filter>ImGui</Filter></ClCompile>
+    <ClCompile Include="Dependencies\ImGuizmo\ImGuizmo.cpp"><Filter>ImGui</Filter></ClCompile>
+    <ClInclude Include="Dependencies\ImGuizmo\ImGuizmo.h"><Filter>ImGui</Filter></ClInclude>
+    <ClCompile Include="Debug\TransformGizmo.cpp"><Filter>Debug</Filter></ClCompile>
+    <ClInclude Include="Debug\TransformGizmo.h"><Filter>Debug</Filter></ClInclude>
+    <ClCompile Include="Debug\ControlPanel.cpp"><Filter>Debug</Filter></ClCompile>
+    <ClInclude Include="Debug\ControlPanel.h"><Filter>Debug</Filter></ClInclude>
+    <ClCompile Include="Debug\DebugOverlay.cpp"><Filter>Debug</Filter></ClCompile>
+    <ClInclude Include="Debug\DebugOverlay.h"><Filter>Debug</Filter></ClInclude>
+    <ClCompile Include="Graphics\Mesh.cpp"><Filter>Graphics</Filter></ClCompile>
+    <ClInclude Include="Graphics\Mesh.h"><Filter>Graphics</Filter></ClInclude>
+    <ClCompile Include="Graphics\ViewportTarget.cpp"><Filter>Graphics</Filter></ClCompile>
+    <ClInclude Include="Graphics\ViewportTarget.h"><Filter>Graphics</Filter></ClInclude>
+    <ClCompile Include="Graphics\Texture.cpp"><Filter>Graphics</Filter></ClCompile>
+    <ClInclude Include="Graphics\Texture.h"><Filter>Graphics</Filter></ClInclude>
+    <ClCompile Include="Input\InputManager.cpp"><Filter>Input</Filter></ClCompile>
+    <ClCompile Include="Input\RawMouse.cpp"><Filter>Input</Filter></ClCompile>
+    <ClInclude Include="Input\InputManager.h"><Filter>Input</Filter></ClInclude>
+    <ClInclude Include="Input\RawMouse.h"><Filter>Input</Filter></ClInclude>
+    <ClCompile Include="Renderer\Renderer.cpp"><Filter>Renderer</Filter></ClCompile>
+    <ClInclude Include="Renderer\Renderer.h"><Filter>Renderer</Filter></ClInclude>
+    <ClCompile Include="Model\Model.cpp"><Filter>Scene</Filter></ClCompile>
+    <ClCompile Include="Model\ObjLoader.cpp"><Filter>Scene</Filter></ClCompile>
+    <ClCompile Include="Model\FbxLoader.cpp"><Filter>Scene</Filter></ClCompile>
+    <ClCompile Include="Dependencies\ufbx\ufbx.c"><Filter>Scene</Filter></ClCompile>
+    <ClInclude Include="Dependencies\ufbx\ufbx.h"><Filter>Scene</Filter></ClInclude>
+    <ClInclude Include="Model\Model.h"><Filter>Scene</Filter></ClInclude>
+    <ClCompile Include="Scene\AreaLight.cpp"><Filter>Scene</Filter></ClCompile>
+    <ClInclude Include="Scene\AreaLight.h"><Filter>Scene</Filter></ClInclude>
+    <ClCompile Include="Scene\Material.cpp"><Filter>Scene</Filter></ClCompile>
+    <ClInclude Include="Scene\Material.h"><Filter>Scene</Filter></ClInclude>
+    <ClInclude Include="Scene\Scene.h"><Filter>Scene</Filter></ClInclude>
+    <None Include="Shaders\Post\display.vert"><Filter>Shaders</Filter></None>
+    <None Include="Shaders\Post\display.frag"><Filter>Shaders</Filter></None>
+    <None Include="Shaders\LTC\area.frag"><Filter>Shaders\LTC</Filter></None>
+    <None Include="Shaders\LTC\area.vert"><Filter>Shaders\LTC</Filter></None>
+    <None Include="Tests\FrameCheck.cpp"><Filter>Tests</Filter></None>
+    <None Include="Tests\LtcReference.cpp"><Filter>Tests</Filter></None>
+    <ClCompile Include="main.cpp" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,150 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Debug|Win32">
+      <Configuration>Debug</Configuration>
+      <Platform>Win32</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|Win32">
+      <Configuration>Release</Configuration>
+      <Platform>Win32</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <VCProjectVersion>18.0</VCProjectVersion>
+    <Keyword>Win32Proj</Keyword>
+    <ProjectGuid>{3693cfef-703f-48b2-bad3-1eabe413da59}</ProjectGuid>
+    <RootNamespace>LTC_SSAO</RootNamespace>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+    <VcpkgEnabled>false</VcpkgEnabled>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <PlatformToolset>v145</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+    <UseDebugLibraries Condition="'$(Configuration)'=='Debug'">true</UseDebugLibraries>
+    <UseDebugLibraries Condition="'$(Configuration)'=='Release'">false</UseDebugLibraries>
+    <WholeProgramOptimization Condition="'$(Configuration)'=='Release'">true</WholeProgramOptimization>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <PropertyGroup>
+    <OutDir>$(ProjectDir)build\$(Platform)\$(Configuration)\</OutDir>
+    <IntDir>$(ProjectDir)build\obj\$(Platform)\$(Configuration)\</IntDir>
+    <LocalDebuggerWorkingDirectory>$(OutDir)</LocalDebuggerWorkingDirectory>
+    <Deps>$(ProjectDir)Dependencies</Deps>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(FrameCheck)'=='true'">
+    <TargetName>FrameCheck</TargetName>
+    <OutDir>$(ProjectDir)build\tests\$(Platform)\$(Configuration)\</OutDir>
+    <IntDir>$(ProjectDir)build\obj\tests\$(Platform)\$(Configuration)\</IntDir>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <WarningLevel>Level3</WarningLevel>
+      <SDLCheck>true</SDLCheck>
+      <MultiProcessorCompilation>true</MultiProcessorCompilation>
+      <ConformanceMode>true</ConformanceMode>
+      <LanguageStandard>stdcpp20</LanguageStandard>
+      <PreprocessorDefinitions Condition="'$(Configuration)'=='Debug'">_DEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions Condition="'$(Configuration)'=='Release'">NDEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>$(ProjectDir);$(Deps)\imgui;$(Deps)\cyCodeBase;$(Deps)\freeglut\include;$(Deps)\glew\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <Link>
+      <SubSystem Condition="'$(FrameCheck)'=='true'">Console</SubSystem>
+      <SubSystem Condition="'$(FrameCheck)'!='true'">Windows</SubSystem>
+      <EntryPointSymbol Condition="'$(FrameCheck)'!='true'">mainCRTStartup</EntryPointSymbol>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+      <AdditionalLibraryDirectories>$(Deps)\freeglut\lib\$(Platform);$(Deps)\glew\lib\$(Platform);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>freeglut.lib;glew32.lib;opengl32.lib;glu32.lib;windowscodecs.lib;ole32.lib;comdlg32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <Image Include="Assets\LTC\ltc_amp.dds" />
+    <Image Include="Assets\LTC\ltc_fresnel.dds" />
+    <Image Include="Assets\LTC\ltc_schlick.dds" />
+    <None Include="Tools\BakeSchlick.py" />
+    <None Include="Tools\BakeFresnel.py" />
+    <Image Include="Assets\LTC\ltc_mat.dds" />
+    <ClCompile Include="Camera\Camera.cpp" />
+    <ClInclude Include="Camera\Camera.h" />
+    <Manifest Include="Core\Dpi.manifest" />
+    <ClCompile Include="Core\Application.cpp" />
+    <ClInclude Include="Core\Application.h" />
+    <ClCompile Include="Debug\CommandParser.cpp" />
+    <ClInclude Include="Debug\CommandParser.h" />
+    <ClCompile Include="Debug\DebugConsole.cpp" />
+    <ClInclude Include="Debug\DebugConsole.h" />
+    <ClCompile Include="Dependencies\imgui\imgui.cpp" />
+    <ClCompile Include="Dependencies\imgui\imgui_draw.cpp" />
+    <ClCompile Include="Dependencies\imgui\imgui_tables.cpp" />
+    <ClCompile Include="Dependencies\imgui\imgui_widgets.cpp" />
+    <ClCompile Include="Dependencies\imgui\backends\imgui_impl_glut.cpp" />
+    <ClCompile Include="Dependencies\imgui\backends\imgui_impl_opengl3.cpp" />
+    <ClCompile Include="Dependencies\ImGuizmo\ImGuizmo.cpp" />
+    <ClInclude Include="Dependencies\ImGuizmo\ImGuizmo.h" />
+    <ClCompile Include="Debug\TransformGizmo.cpp" />
+    <ClInclude Include="Debug\TransformGizmo.h" />
+    <ClCompile Include="Debug\ControlPanel.cpp" />
+    <ClInclude Include="Debug\ControlPanel.h" />
+    <ClCompile Include="Debug\DebugOverlay.cpp" Condition="'$(FrameCheck)'=='true'" />
+    <ClInclude Include="Debug\DebugOverlay.h" />
+    <ClCompile Include="Graphics\Mesh.cpp" />
+    <ClInclude Include="Graphics\Mesh.h" />
+    <ClCompile Include="Graphics\ViewportTarget.cpp" />
+    <ClInclude Include="Graphics\ViewportTarget.h" />
+    <ClCompile Include="Graphics\Texture.cpp" />
+    <ClInclude Include="Graphics\Texture.h" />
+    <ClCompile Include="Input\InputManager.cpp" />
+    <ClCompile Include="Input\RawMouse.cpp" />
+    <ClInclude Include="Input\InputManager.h" />
+    <ClInclude Include="Input\RawMouse.h" />
+    <ClCompile Include="Renderer\Renderer.cpp" />
+    <ClInclude Include="Renderer\Renderer.h" />
+    <ClCompile Include="Model\Model.cpp" />
+    <ClCompile Include="Model\ObjLoader.cpp" />
+    <ClCompile Include="Model\FbxLoader.cpp" />
+    <ClCompile Include="Dependencies\ufbx\ufbx.c">
+      <CompileAs>CompileAsC</CompileAs>
+      <LanguageStandard_C>stdc17</LanguageStandard_C>
+      <PreprocessorDefinitions>_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClInclude Include="Dependencies\ufbx\ufbx.h" />
+    <None Include="Dependencies\ufbx\LICENSE" />
+    <ClInclude Include="Model\Model.h" />
+    <ClCompile Include="Scene\AreaLight.cpp" />
+    <ClInclude Include="Scene\AreaLight.h" />
+    <ClCompile Include="Scene\Material.cpp" />
+    <ClInclude Include="Scene\Material.h" />
+    <ClInclude Include="Scene\Scene.h" />
+    <None Include="Shaders\Post\display.vert" />
+    <None Include="Shaders\Post\display.frag" />
+    <None Include="Shaders\LTC\area.frag" />
+    <None Include="Shaders\LTC\area.vert" />
+    <ClCompile Include="main.cpp" Condition="'$(FrameCheck)'!='true'" />
+    <ClCompile Include="Tests\FrameCheck.cpp" Condition="'$(FrameCheck)'=='true'" />
+    <ClCompile Include="Tests\LtcReference.cpp" Condition="'$(FrameCheck)'=='true'" />
+    <None Include="Tests\FrameCheck.cpp" Condition="'$(FrameCheck)'!='true'" />
+    <None Include="Tests\LtcReference.cpp" Condition="'$(FrameCheck)'!='true'" />
+    <RuntimeAsset Include="Assets\Models\Flute.obj;Assets\Models\utah_teapot.obj;Assets\Models\Torus.obj" />
+    <RuntimeAsset Include="Assets\Floors\*.jpg" />
+    <RuntimeAsset Include="Tests\Triangle.fbx" Condition="'$(FrameCheck)'=='true'" />
+    <RuntimeDll Include="$(Deps)\freeglut\bin\$(Platform)\freeglut.dll;$(Deps)\glew\bin\$(Platform)\glew32.dll" />
+    <RuntimeAsset Include="Shaders\LTC\area.vert;Shaders\LTC\area.frag;Shaders\Post\display.vert;Shaders\Post\display.frag;Assets\LTC\ltc_mat.dds;Assets\LTC\ltc_amp.dds;Assets\LTC\ltc_fresnel.dds;Assets\LTC\ltc_schlick.dds" />
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <Target Name="DeployRuntimeFiles" AfterTargets="Build">
+    <Copy SourceFiles="$(Deps)\ImGuizmo\LICENSE" DestinationFiles="$(OutDir)ImGuizmo-LICENSE.txt" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(Deps)\ufbx\LICENSE" DestinationFiles="$(OutDir)ufbx-LICENSE.txt" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(RuntimeDll)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(RuntimeAsset)" DestinationFiles="@(RuntimeAsset->'$(OutDir)%(Identity)')" SkipUnchangedFiles="true" />
+  </Target>
+</Project>

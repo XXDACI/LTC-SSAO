@@ -1,0 +1,1797 @@
+#include "Renderer/Renderer.h"
+#include "Model/Model.h"
+#include "Graphics/ViewportTarget.h"
+#include "Input/InputManager.h"
+#include "Debug/ControlPanel.h"
+#include <imgui.h>
+#include <imgui_internal.h>
+#include "Dependencies/ImGuizmo/ImGuizmo.h"
+#include "Debug/DebugOverlay.h"
+#include "Debug/DebugConsole.h"
+#include <Windows.h>
+#include <GL/freeglut.h>
+#include <cmath>
+#include <fstream>
+#include <iostream>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+void CheckLtc();
+
+namespace {
+void Require(bool condition, const char* message)
+{
+    if (!condition) throw std::runtime_error(message);
+}
+
+void CheckControls()
+{
+    Scene scene;
+    Camera camera;
+    InputManager input(camera, scene);
+    input.SpecialKey(GLUT_KEY_RIGHT);
+    auto corners = scene.light.GetCorners();
+    Require(std::abs(corners[2].x - 1.30f) < 1e-5f && corners[0].y == 1.25f, "wrong corner");
+    for (int i = 0; i < 210; ++i) {
+        input.SpecialKey(GLUT_KEY_RIGHT);
+        input.SpecialKey(GLUT_KEY_DOWN);
+        input.SpecialKey(GLUT_KEY_PAGE_UP);
+        input.Key('[');
+    }
+    Require(scene.light.Width() == 10 && scene.light.Height() == 0.2f, "size bounds");
+    Require(scene.light.Intensity() == 10 && scene.floor.Roughness() == 0.02f, "material bounds");
+    camera.SetOrbit(10, 100, -100);
+    Require(camera.Pitch() == 89 && camera.Radius() == 2, "orbit bounds");
+    const auto start = scene.light.GetCorners();
+    input.Key('1');
+    input.Key('2');
+    scene.light.Advance(2);
+    Require(scene.floor.diffuse == cy::Vec3f(1,1,1) && scene.floor.specular == cy::Vec3f(1,1,1)
+            && scene.light.GetCorners() == start, "static defaults and retired keys");
+    for (int fps : {30, 120}) {
+        scene.light.Seek(0);
+        scene.light.SetSweeping(true);
+        for (int i = 0; i < 2*fps; ++i) scene.light.Advance(1.0/fps);
+        Require(std::abs(scene.light.Phase() - 0.25) < 1e-8, "sweep frame independence");
+        for (int i=0; i<4; ++i)
+            Require(scene.light.GetCorners()[i] == start[i] + cy::Vec3f(5,0,0), "light translated rigidly");
+        scene.light.Advance(6);
+        Require(std::abs(scene.light.Center().x) < 1e-5f, "sweep loop");
+    }
+    input.Key('r');
+    Require(camera.Radius()==2,"bare R must not reset");
+    input.Key(18,true);
+    Require(camera.Radius() == 20 && scene.light.Width() == 2.5f &&
+            scene.floor.specular == cy::Vec3f(1,1,1), "reset");
+}
+
+void CheckFlight()
+{
+    Camera camera;
+    Scene scene;
+    InputManager input(camera, scene);
+    Require(camera.Fov() == 60 && camera.Speed() == 20 && camera.Sensitivity() == 0.07f &&
+            camera.mode == Camera::Mode::Fly && !camera.smoothing && !camera.invertY, "camera defaults");
+    camera.SetSpeed(5);
+    camera.SetSensitivity(0.15f);
+    camera.SetOrbit(0, 0, 20);
+    const auto start = camera.Position();
+    input.UpdateFlight(20, 20, 1, 1, 2, 0.1f);
+    Require(start == camera.Position() && camera.Speed() == 5 && camera.Yaw() == 0, "inactive flight");
+    input.BeginFlight();
+    auto advance = [&](int steps, float f, float r) {
+        for (int i=0; i<steps; ++i) input.UpdateFlight(0, 0, f, r, 0, 1.0f/steps);
+    };
+    advance(30, 1, 0);
+    const auto end = camera.Position();
+    Require(std::abs(end.z - 15) < 0.001f, "forward speed");
+    advance(120, -1, 0);
+    Require((camera.Position()-start).Length() < 0.001f, "frame independence");
+    advance(60, 1, 1);
+    Require(std::abs((camera.Position()-start).Length()-5) < 0.001f, "normalized diagonal");
+    const auto eye = camera.Position();
+    input.UpdateFlight(600, -1000, 0, 0, 100, 0.01f);
+    Require(camera.Position() == eye && camera.Yaw() == -90 && camera.Pitch() == -89 &&
+            camera.Speed() == Camera::MaxSpeed, "stationary look and speed clamp");
+    input.UpdateFlight(0, 1500, 0, 0, -100, 0.01f);
+    Require(camera.Pitch() == 89 && camera.Speed() == Camera::MinSpeed, "pitch and min speed");
+    camera.SetSpeed(5);
+    camera.Look(0, -89);
+    advance(60, 1, 0);
+    advance(60, 0, -1);
+    Require((camera.Position() - eye - cy::Vec3f(5,0,-5)).Length() < 0.001f, "camera relative move");
+    input.EndFlight();
+    const auto stop = camera.Position();
+    advance(30, -1, 1);
+    Require(camera.Position() == stop, "movement after release");
+}
+
+void CheckNavigation()
+{
+    Scene scene;
+    Camera camera;
+    InputManager input(camera, scene);
+    camera.mode = Camera::Mode::Walk;
+    input.BeginFlight();
+    const auto start = camera.Position();
+    for (int i=0; i<60; ++i) input.UpdateFlight(1, 1, 1, 0, 0, 1.0f/60);
+    Require(camera.Position().y == start.y && camera.Position().z < start.z &&
+            camera.Position().x > start.x, "walk while turning must stay level");
+    input.UpdateFlight(0,0,0,0,0,0.1f,1);
+    Require(std::abs(camera.Position().y-start.y-2.f) < 0.0001f, "rise");
+    input.UpdateFlight(0,0,0,0,0,0.1f,-1);
+    Require(std::abs(camera.Position().y-start.y) < 0.0001f, "descend");
+    camera.mode = Camera::Mode::Fly;
+    input.UpdateFlight(0,0,1,0,0,0.1f);
+    Require(camera.Position().y < start.y, "fly must obey pitch");
+    camera = {};
+    camera.invertY = true;
+    input.UpdateFlight(100,100,0,0,0,0.01f);
+    Require(camera.Yaw() == -7 && camera.Pitch() == 8, "sensitivity and inverted Y");
+    camera = {};
+    camera.smoothing = true;
+    input.UpdateFlight(100,0,0,0,0,0.01f);
+    Require(camera.Yaw() < 0 && camera.Yaw() > -7, "smoothing first step");
+    for (int i=0; i<50; ++i) input.UpdateFlight(0,0,0,0,0,0.01f);
+    Require(std::abs(camera.Yaw()+7) < 0.001f, "smoothing preserves total");
+    input.UpdateFlight(100,0,0,0,0,0.01f);
+    const float released = camera.Yaw();
+    input.EndFlight();
+    input.BeginFlight();
+    input.UpdateFlight(0,0,0,0,0,0.01f);
+    Require(camera.Yaw() == released, "smoothing leaked between gestures");
+    RawMouse mouse;
+    const HWND window = WindowFromDC(wglGetCurrentDC());
+    Require(window && mouse.Start(window), "raw input registration");
+    float dx=1, dy=1;
+    Require(mouse.Read(dx,dy) && dx==0 && dy==0, "unexpected initial raw delta");
+    mouse.Stop();
+    Require(!mouse.Active() && !mouse.Read(dx,dy) && !mouse.Start(nullptr), "raw release/fallback");
+    std::cout << "Navigation and raw input registration passed." << std::endl;
+}
+
+void CheckCommands()
+{
+    Camera camera;
+    Scene scene;
+    CommandParser parser("framecheck-presets");
+    auto run = [&](const std::string& cmd) { return parser.Execute(cmd, camera, scene); };
+    Require(run("help").find("light.size") != std::string::npos, "help");
+    Require(run("  light.size  4 2 ").starts_with("[LIGHT]"), "set size");
+    Require(run("light.width").find("width=4") != std::string::npos, "query width");
+    run("light.intensity 10");
+    run("material.roughness 0.15");
+    run("camera.rotation -25 31");
+    run("camera.radius 12");
+    run("camera.fov 75");
+    run("camera.mode walk");
+    run("camera.smoothing on");
+    run("camera.inverty on");
+    run("camera.sensitivity 0.035");
+    Require(camera.Fov() == 75 && camera.Sensitivity() == 0.035f && camera.smoothing &&
+            camera.invertY && camera.mode == Camera::Mode::Walk, "navigation commands");
+    run("camera.speed 8.5");
+    run("camera.position 1.5 3 -4");
+    Require(camera.Speed() == 8.5f && camera.Position() == cy::Vec3f(1.5f,3,-4), "camera commands");
+    run("material.specular 0.7 0.6 0.5");
+    run("material.diffuse 0.5 0.6 0.7");
+    run("light.color 1 0.75 0.5");
+    run("light.sweep on");
+    Require(scene.light.Sweeping(), "sweep command");
+    run("light.phase 0.75");
+    Require(!scene.light.Sweeping() && scene.light.Center().x == -5 &&
+            scene.light.color == cy::Vec3f(1,0.75f,0.5f), "seek and emission");
+    const auto color = scene.floor.specular;
+    const auto info = run("info");
+    Require(scene.light.Width() == 4 && scene.light.Height() == 2 && scene.light.Intensity() == 10 &&
+            scene.floor.Roughness() == 0.15f && scene.floor.specular == cy::Vec3f(0.7f,0.6f,0.5f) &&
+            camera.Yaw() == -25 && camera.Pitch() == 31 && camera.Radius() == 12, "settings");
+    for (const char* cmd : {"light.size 6", "light.size 6 xyz", "light.width 0.1",
+          "light.intensity 10.1", "material.roughness nan", "material.roughness 0.3x",
+          "camera.fov 101", "camera.mode float", "camera.smoothing 42", "camera.sensitivity 0",
+          "camera.inverty maybe", "camera.speed 0", "camera.speed 101", "camera.position 2 3 nan", "camera.rotation 50 90", "camera.radius inf", "camera.yaw 1e999",
+          "material.diffuseanim on", "material.specularanim on", "light.phase 1.2", "light.sweep bad",
+          "light.color 1 2 0", "material.specular 1 0 nan", "save ../bad", "reset extra", "load", "no-such-command"}) {
+        Require(run(cmd).starts_with("[ERROR]"), cmd);
+        Require(run("info") == info, "invalid command modified state");
+    }
+    run("light.sweep on");
+    Require(run("save snapshot").starts_with("[SAVED]"), "save");
+    run("reset");
+    Require(camera.mode == Camera::Mode::Fly, "scene reset must restore Fly");
+    Require(run("load snapshot").starts_with("[LOADED]"), "load");
+    Require(run("info") == info && scene.floor.specular == color, "preset round trip");
+    std::ofstream("framecheck-presets/ltc-broken.txt") << "LTC1\n1 2 3 0.5\n0 15 20\n0 1";
+    Require(run("load broken").starts_with("[ERROR]") && run("info") == info, "partial load");
+    run("light.reset");
+    Require(scene.light.Width() == 2.5f && scene.floor.Roughness() == 0.15f, "light reset scope");
+    run("material.reset");
+    Require(scene.floor.preset=="legacy" && scene.floor.legacy && scene.floor.Roughness()==.25f &&
+            scene.floor.specular==cy::Vec3f(1,1,1) && camera.Radius()==12,"material reset scope");
+    run("camera.reset");
+    Require(camera.mode == Camera::Mode::Fly, "camera reset must restore Fly");
+    Require(camera.Radius() == 20 && run("history").find("camera.reset") != std::string::npos, "history");
+    std::ofstream("framecheck-presets/ltc-old.txt")
+        << "LTC1\n4 2 3 0.2\n0 0 10\n1 0 1 0 1 0 0\n1 0 1 0 1 0 0\n";
+    Require(run("load old").starts_with("[LOADED]") && camera.Speed() == 5 &&
+            camera.Position() == cy::Vec3f(0,1,10), "legacy preset");
+    std::ofstream("framecheck-presets/ltc-v2.txt")
+        << "LTC2\n4 2 3 0.2\n0 0 10\n0 2 5 7\n1 0 1 0 1 0 0\n1 0 1 0 1 0 0\n";
+    Require(run("load v2").starts_with("[LOADED]") && camera.Speed() == 7 &&
+            camera.Fov() == 40 && camera.Position() == cy::Vec3f(0,2,5), "v2 preset");
+    std::ofstream("framecheck-presets/ltc-v3.txt")
+        << "LTC3\n4 2 3 0.2\n0 0 10\n0 2 5 7\n60 0.07 1 0 0\n0.5 1 1 0 1 0 1\n1 0 0.3 1 1 1 1\n";
+    Require(run("load v3").starts_with("[LOADED]") && !scene.light.Sweeping() &&
+            scene.floor.diffuse.x == 0.5f && scene.floor.specular.y == 0.3f, "legacy animation frozen");
+    run("quit");
+    Require(parser.QuitRequested(), "quit");
+}
+
+void CheckReader()
+{
+    // A real Windows pipe left open on a partial command must not hold up shutdown.
+    HANDLE input, writer;
+    Require(CreatePipe(&input, &writer, nullptr, 0), "create test pipe");
+    const auto original = GetStdHandle(STD_INPUT_HANDLE);
+    Require(SetStdHandle(STD_INPUT_HANDLE, input), "redirect test input");
+    Camera camera;
+    Scene scene;
+    {
+        DebugConsole console;
+        console.Start();
+        const char batch[] = "light.width 4\r\nlight.width 5\nmaterial.roughness 0.";
+        DWORD sent;
+        Require(WriteFile(writer, batch, sizeof(batch) - 1, &sent, nullptr), "send commands");
+        const auto deadline = GetTickCount64() + 3000;
+        bool sawFirst = false;
+        while (scene.light.Width() != 5 && GetTickCount64() < deadline) {
+            console.Pump(camera, scene);
+            if (scene.light.Width() == 4) sawFirst = true;
+            Sleep(1);
+        }
+        Require(sawFirst && scene.light.Width() == 5, "ordered console input");
+        Sleep(30);
+        console.Pump(camera, scene);
+        Require(scene.floor.Roughness() == 0.25f, "partial input applied");
+    }
+    SetStdHandle(STD_INPUT_HANDLE, original);
+    CloseHandle(writer);
+    CloseHandle(input);
+}
+
+using Pixels = std::vector<unsigned char>;
+Pixels ReadFrame()
+{
+    Pixels pixels(960 * 540 * 4);
+    glReadBuffer(GL_BACK);
+    glReadPixels(0, 0, 960, 540, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+    Require(glGetError() == GL_NO_ERROR, "OpenGL error");
+    return pixels;
+}
+
+void CheckFrames()
+{
+    Renderer renderer;
+    Require(renderer.Initialize(), "initialize renderer");
+    Camera camera;
+    Scene scene;
+    InputManager input(camera, scene);
+    auto draw = [&] {
+        // Keep the original 40-degree composition as a separate LTC rendering baseline.
+        camera.SetFov(40);
+        renderer.Render(scene, camera, 960, 540);
+        DebugOverlay::Draw(scene, camera, 960, 540);
+    };
+    auto special = [&](int k) { input.SpecialKey(k); };
+    auto key = [&](unsigned char k) { input.Key(k); };
+
+
+    Pixels initial;
+    auto capture = [&](const std::string& name) {
+        draw();
+        const auto pixels = ReadFrame();
+        draw();
+        Require(pixels == ReadFrame(), "first draw differs from second draw");
+        if (name == "initial") initial = pixels;
+        else Require((initial == pixels) == (name == "reset"), "unexpected frame difference");
+        std::ofstream file(name + ".rgba", std::ios::binary);
+        file.write(reinterpret_cast<const char*>(pixels.data()), pixels.size());
+        Require(file.good(), "write frame");
+    };
+    capture("initial");
+    camera.SetFov(60);
+    renderer.Render(scene, camera, 960, 540);
+    DebugOverlay::Draw(scene, camera, 960, 540);
+    Require(initial != ReadFrame(), "FOV must change projection");
+    for (int i=0; i<18; ++i) special(GLUT_KEY_RIGHT);
+    for (int i=0; i<8; ++i) special(GLUT_KEY_DOWN);
+    special(GLUT_KEY_PAGE_UP);
+    key(']');
+    capture("wide");
+    // Recreate the old orbit shot independently of the new mouse bindings.
+    camera.SetOrbit(-27.5f, 31, 20.0f - 142 * 0.03f);
+    capture("orbit");
+    scene.light.Seek(0.25);
+    capture("moved");
+    input.Key('R',true);
+    capture("reset");
+
+    // Equivalent console and direct setter edits must produce the same back buffer.
+    CommandParser commands;
+    commands.Execute("light.width 4", camera, scene);
+    commands.Execute("light.intensity 3", camera, scene);
+    commands.Execute("material.roughness 0.12", camera, scene);
+    draw();
+    const auto viaConsole = ReadFrame();
+    Require(viaConsole != initial, "no console rendering change");
+    std::ofstream("console.rgba", std::ios::binary).write(
+        reinterpret_cast<const char*>(viaConsole.data()), viaConsole.size());
+    input.Key('r',true);
+    scene.light.SetSize(4, 2.5f);
+    scene.light.SetIntensity(3);
+    scene.floor.SetRoughness(0.12f);
+    draw();
+    Require(viaConsole == ReadFrame(), "different setter and console frames");
+}
+void CheckSweepFrames()
+{
+    Renderer renderer;
+    Require(renderer.Initialize(), "sweep renderer");
+    Camera camera;
+    Scene scene;
+    auto shot = [&](const char* name) {
+        renderer.Render(scene, camera, 960, 540);
+        auto pixels = ReadFrame();
+        std::ofstream file(std::string(name) + ".rgba", std::ios::binary);
+        file.write(reinterpret_cast<const char*>(pixels.data()), pixels.size());
+        Require(file.good(), "save sweep frame");
+        return pixels;
+    };
+    // Readback uses a bottom-left origin. Split at the horizon between panel and floor.
+    auto peakX = [](const Pixels& pixels, int first, int last) {
+        double weight = 0, weightedX = 0;
+        for (int y=first; y<last; ++y) for (int x=0; x<960; ++x) {
+            const int v = pixels[4*(960*y+x)];
+            if (v < 100) continue;
+            weight += v;
+            weightedX += v*x;
+        }
+        Require(weight > 0, "empty bright region");
+        return weightedX / weight;
+    };
+    const auto center = shot("center");
+    scene.light.SetSweeping(true);
+    scene.light.Advance(2);
+    const auto right = shot("right");
+    scene.light.Advance(4);
+    const auto left = shot("left");
+    scene.light.SetSweeping(false);
+    scene.light.Advance(3);
+    Require(left == shot("paused"), "unstable pause");
+    for (int y : {0,270}) {
+        const auto a = peakX(left,y,y+270), b = peakX(center,y,y+270), c = peakX(right,y,y+270);
+        std::cout << (y ? "Emitter" : "Floor") << " bright X: " << a << ", " << b << ", " << c << std::endl;
+        Require(a < b-25 && b < c-25, "light and reflection must both shift");
+    }
+    scene.light.Seek(0);
+    Require(center == shot("centered"), "center must match initial frame");
+    scene.light.color = {1,0,0};
+    const auto red = shot("red");
+    for (size_t i=0; i<red.size(); i+=4)
+        Require(red[i] == center[i] && !red[i+1] && !red[i+2], "emission must tint both paths");
+    scene.light.color = {1,1,1};
+    camera.SetPosition(camera.Position()+cy::Vec3f(2,0,0));
+    Require(shot("viewpoint") != center && scene.light.Center().x == 0, "camera-only comparison");
+    Require(scene.floor.specular == cy::Vec3f(1,1,1) && scene.floor.diffuse == cy::Vec3f(1,1,1),
+            "lighting changed material");
+}
+
+void CheckModel()
+{
+    namespace fs=std::filesystem;
+    const fs::path path(u8"framecheck-presets/\u6a21\u578b sample.OBJ");
+    const auto u8=path.u8string();
+    const std::string load="model.load \""+std::string(u8.begin(),u8.end())+"\"";
+    const std::string quad="v 0 0 0\nv 2 0 0\nv 2 2 0\nv 0 2 0\n";
+    auto write=[&](const std::string& s) {
+        std::ofstream out(path,std::ios::binary);
+        out<<s;
+        Require(out.good(),"model fixture");
+    };
+    write("\xef\xbb\xbf"+quad+"vt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\nvn 0 0 2\n"
+          "f -4/1/1 -3/2/1 -2/3/1 -1/4/1 # quad\n");
+    auto mesh=ReadObj(path);
+    Require(mesh.vertices.size()==4 && mesh.indices.size()==6 && mesh.generated==0 && mesh.textured==4,
+            "indexed OBJ quad");
+    Require(mesh.vertices[2].normal.z==1 && mesh.vertices[2].uv.y==1 && mesh.vertices[0].position.x==-1,
+            "model normal UV and bounds");
+    write(quad+"v 1 .5 0\ns 1\nf 1 2 3 5 4\n");
+    mesh=ReadObj(path);
+    float area=0;
+    for (size_t i=0;i<mesh.indices.size();i+=3) {
+        auto pos=[&](size_t k){return mesh.vertices[mesh.indices[i+k]].position;};
+        area+=(pos(1)-pos(0)).Cross(pos(2)-pos(0)).z*.5f;
+    }
+    Require(mesh.indices.size()==9 && std::abs(area-2.5f)<.001f,"concave OBJ");
+    write(quad+"s 1\nf 1 2 3\nf 3 4 1\n");
+    mesh=ReadObj(path);
+    Require(mesh.generated==4 && mesh.vertices.size()==4,"smooth vertices reused");
+    write(quad+"s off\nf 1 2 3\nf 3 4 1\n");
+    Require(ReadObj(path).vertices.size()==6,"hard edges preserved");
+
+    Renderer renderer;
+    Require(renderer.Initialize(),"model renderer");
+    Camera camera;
+    Scene scene;
+    CommandParser parser("framecheck-presets");
+    auto run=[&](const std::string& line) {
+        auto result=parser.Execute(line,camera,scene);
+        if (result.starts_with("[ERROR]")) throw std::runtime_error(result);
+        return result;
+    };
+    auto shot=[&](const char* file=nullptr) {
+        renderer.Render(scene,camera,960,540);
+        auto pixels=ReadFrame();
+        Require(glGetError()==GL_NO_ERROR,"model GL state");
+        if (file) {
+            std::ofstream out(file,std::ios::binary);
+            out.write(reinterpret_cast<const char*>(pixels.data()),pixels.size());
+            Require(out.good(),"model image");
+        }
+        return pixels;
+    };
+    auto settingsMatch=[&](const Camera& saved) {
+        return camera.Speed()==saved.Speed() && camera.Fov()==saved.Fov() &&
+               camera.Sensitivity()==saved.Sensitivity() && camera.mode==saved.mode &&
+               camera.invertY==saved.invertY && camera.smoothing==saved.smoothing;
+    };
+    auto unchanged=[&](const Camera& saved) {
+        Require(settingsMatch(saved) && camera.Position()==saved.Position() &&
+                camera.Pitch()==saved.Pitch() && camera.Yaw()==saved.Yaw() &&
+                camera.Radius()==saved.Radius(),"model command changed camera");
+    };
+    camera.SetSpeed(36.38f);
+    camera.SetFov(46);
+    camera.SetSensitivity(.12f);
+    camera.SetPosition({-18.77f,5.53f,2.41f});
+    camera.Look(23,-11);
+    camera.mode=Camera::Mode::Walk;
+    camera.invertY=camera.smoothing=true;
+    const Camera custom=camera;
+    Require(parser.Execute("model.view",camera,scene).starts_with("[ERROR]"),"focus without model");
+    run(load);
+    unchanged(custom);
+    Require(scene.modelPosition==cy::Vec3f(0,0,2),"default placement");
+    run("model.view");
+    Require(camera.Radius()==5.5f && settingsMatch(custom),"focus changed settings");
+    const auto original=shot("model-quad.rgba");
+    Require(original[4*(270*960+480)]>40,"lit vertical surface");
+    // A vertical plane still sees light below its upper edge. With the floor
+    // horizon left enabled the top of this 2-unit panel would lose energy.
+    run("light.size 2.5 5");
+    auto vertical=shot();
+    Require(vertical!=original, "vertical light clipping");
+    run("light.size 2.5 2.5");
+    auto old=std::weak_ptr<const Model>(scene.model);
+    Require(run("save withmodel").find("session-only")!=std::string::npos,"model save notice");
+    run("load withmodel");
+    Require(scene.model==old.lock(),"preset keeps session model");
+    Require(shot()==original,"preset keeps framing");
+    Require(parser.Execute("model.roughness 2",camera,scene).starts_with("[ERROR]") &&
+            parser.Execute("model.color -1 0 0",camera,scene).starts_with("[ERROR]") &&
+            shot()==original,"invalid model material");
+    const auto eye=camera.Position();
+    for (auto face: {"f 1 2 5", "f 0 2 3", "f 1/9 2 3", "f 1//2 2 3", "f 1 1 3",
+                     "v nan 0 0", "f 1 2", "f 1 2 -9", ""}) {
+        write(quad+face);
+        Require(parser.Execute(load,camera,scene).starts_with("[ERROR]"),"bad OBJ accepted");
+    }
+    fs::remove(path);
+    for (auto bad : {load,std::string("model.load"),std::string("model.load other.fbx")})
+        Require(parser.Execute(bad,camera,scene).starts_with("[ERROR]"),"missing model accepted");
+    Require(scene.model==old.lock() && camera.Position()==eye && original==shot(),"failed load retained model");
+    camera=custom;
+    scene.modelPosition={3,0,6};
+    std::cout << run("model.demo") << std::endl;
+    unchanged(custom);
+    Require(scene.modelPosition==cy::Vec3f(0,0,2.5f),"demo vase placement");
+    camera=Camera{};
+    run("model.demo");
+    unchanged(Camera{});
+    shot("model-start.rgba");
+    camera=custom;
+    camera.SetFov(30);
+    run("model.view");
+    Require(camera.Fov()==30 && camera.Radius()>7.7f,"narrow FOV");
+    shot("model-narrow.rgba");
+    camera=custom;
+    run("model.view");
+    Require(settingsMatch(custom),"focus reset settings");
+    Require(run("model.info").find("31036 triangles")!=std::string::npos,"demo geometry");
+    Require(old.expired() && scene.model,"replacement release");
+    auto first=shot("model-demo.rgba");
+    Require(first==shot(),"model stability");
+    const Camera focused=camera;
+    run("model.scale 1.5");
+    const auto enlarged=shot();
+    Require(first!=enlarged,"GPU uniform scale");
+    run("model.rotation 37 -49 18");
+    Require(shot()!=enlarged,"GPU model rotation");
+    run("model.position 1 0.25 3");
+    const auto pose=scene.ModelPose();
+    const auto geometry=ReadObj(Model::Presets[0].path);
+    float bottom=100.f;
+    for (const auto& v:geometry.vertices) {
+        const auto world=pose.rotation*(v.position*scene.modelScale)+pose.translation;
+        bottom=(std::min)(bottom,world.y);
+    }
+    Require(std::abs(bottom-.25f)<1e-5f && std::abs(pose.center.x-1.f)<1e-5f &&
+            std::abs(pose.center.z-3.f)<1e-5f,"transformed floor clearance");
+    for (auto bad: {"model.rotation 0 181 0","model.scale 0","model.scale nan","model.position 2 3 99"})
+        Require(parser.Execute(bad,camera,scene).starts_with("[ERROR]"),"invalid model transform");
+    const auto transformed=shot();
+    run("model.color 1 0 0");
+    run("model.roughness 0.82");
+    run("model.material.reset");
+    Require(scene.modelScale==1.5f && scene.modelPosition==cy::Vec3f(1,.25f,3) &&
+            scene.modelRotation==cy::Vec3f(37,-49,18) && transformed==shot(),"model material reset");
+    unchanged(focused);
+    run("model.reload");
+    Require(transformed==shot(),"reload lost pose");
+    run("save transformed");
+    run("load transformed");
+    Require(scene.modelDemoMaterial && scene.modelScale==1.5f && scene.modelRotation.x==37,
+            "preset lost session pose");
+    run("model.view");
+    Require(std::abs(camera.Radius()-focused.Radius()*1.5f)<1e-4f,"scaled focus distance");
+    camera=focused;
+    run("model.color 0.7 0.2 0.3");
+    run("model.transform.reset");
+    Require(scene.modelPosition==Scene::BuiltinStart && scene.modelScale==1 &&
+            scene.modelRotation==cy::Vec3f(0.f) && scene.modelTint.x==.7f,"model transform reset");
+    run("model.material.reset");
+    Require(shot()==first,"demo reset must restore original render");
+    std::cout<<"Model transforms, ground clearance, scaled focus and resets passed."<<std::endl;
+    scene.modelPosition.x+=4;
+    Require(shot()[4*(270*960+481)+1]!=first[4*(270*960+481)+1],"GPU model translation");
+    scene.modelPosition=Scene::BuiltinStart;
+    const auto i=4*(270*960+480);
+    Require(first[i+1]>first[i]+10 && first[i+1]>30,"lit teal model");
+    run("model.roughness 0.77");
+    Require(first!=shot("model-rough.rgba"),"model roughness");
+    run("model.roughness 0.24");
+    run("model.color 0.9 0.32 0.16");
+    Require(first!=shot("model-color.rgba"),"model tint");
+    run("model.color 0.28 0.68 0.68");
+    unchanged(focused);
+    run("light.phase 0.06");
+    Require(first!=shot("model-light.rgba") && shot()[i+1]!=first[i+1],"model area light");
+    run("light.phase 0.84");
+    camera.SetOrbit(-114,41,4.4f);
+    Require(first!=shot("model-top.rgba") && shot()[i+1]>20,"model orbit");
+    run("model.view");
+    Require(first==shot(),"model refocus");
+    run("light.intensity 0");
+    const auto dark=shot();
+    for(size_t k=0;k<dark.size();k+=4)
+        Require(!(dark[k]||dark[k+1]||dark[k+2]),"model survives lights off");
+    run("light.intensity 6");
+    old=scene.model;
+    run("model.clear");
+    unchanged(focused);
+    Require(old.expired() && !scene.model && shot("model-empty.rgba")!=first,"model clear");
+    const Camera beforeSwitch=camera;
+    const auto lightCenter=scene.light.Center();
+    const auto floorColor=scene.floor.base;
+    for (const auto& item: Model::Presets) {
+        const auto status=run(std::string("model.load ")+item.path);
+        Require(scene.model->Builtin()==&item && scene.modelPosition==Scene::BuiltinStart,
+                "model picker selection");
+        unchanged(beforeSwitch);
+        Require(scene.light.Center()==lightCenter && scene.floor.base==floorColor,"picker changed scene");
+        if (&item==&Model::Presets[1])
+            Require(status.find("35634 triangles")!=std::string::npos &&
+                    scene.model->Height()>.95f && scene.model->Height()<1.f,"teapot orientation");
+        const auto pixels=shot();
+        run("model.clear");
+        Require(pixels!=shot(),"built-in invisible");
+    }
+
+    // FBX 7400 binary triangle with zlib-compressed coordinates and indices.
+    run("model.load Tests/Triangle.fbx");
+    Require(scene.model && scene.model->Height()==1.f &&
+            scene.model->Info().find("1 triangles")!=std::string::npos,"binary FBX");
+    run("model.clear");
+    // Two instances of a quad in a Z-up file, one translated by three units.
+    const fs::path fbx(u8"framecheck-presets/\u6a21\u578b pair.FbX");
+    const auto fbxName=fbx.u8string();
+    const std::string openFbx="model.load \""+std::string(fbxName.begin(),fbxName.end())+"\"";
+    std::ofstream(fbx,std::ios::binary) << R"FBX(; FBX 7.4.0 project file
+FBXHeaderExtension: {
+    FBXHeaderVersion: 1003
+    FBXVersion: 7400
+}
+GlobalSettings: {
+    Properties70: {
+        P: "UpAxis", "int", "Integer", "",2
+        P: "UpAxisSign", "int", "Integer", "",1
+        P: "FrontAxis", "int", "Integer", "",1
+        P: "FrontAxisSign", "int", "Integer", "",-1
+        P: "CoordAxis", "int", "Integer", "",0
+        P: "CoordAxisSign", "int", "Integer", "",1
+    }
+}
+Objects: {
+    Geometry: 100, "Geometry::Quad", "Mesh" {
+        Vertices: *12 { a: 0,0,0,1,0,0,1,0,2,0,0,2 }
+        PolygonVertexIndex: *4 { a: 0,1,2,-4 }
+    }
+    Model: 200, "Model::Left", "Mesh" {
+        Version: 232
+    }
+    Model: 201, "Model::Right", "Mesh" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",3,0,0
+        }
+    }
+}
+Connections: {
+    C: "OO",100,200
+    C: "OO",100,201
+    C: "OO",200,0
+    C: "OO",201,0
+}
+)FBX";
+    const auto pair=ReadFbx(fbx);
+    Require(pair.indices.size()==12 && pair.generated==8 && pair.dimensions.x==2.f &&
+            pair.dimensions.y==1.f && pair.dimensions.z==0.f,"FBX instances, up axis and normals");
+    run(openFbx);
+    Require(scene.model && !scene.model->Builtin() && scene.modelPosition==Scene::ModelStart,
+            "custom FBX model");
+    unchanged(beforeSwitch);
+    run("model.color 0.2 0.6 0.8");
+    run("model.roughness 0.45");
+    run("model.position -1 0.2 2");
+    run("model.rotation 10 15 30");
+    run("model.scale 1.25");
+    const auto rendered=shot();
+    run("model.reload");
+    Require(shot()==rendered && scene.modelRoughness==.45f && scene.modelTint.x==.2f,
+            "FBX reload changed material");
+    const auto lastModel=scene.model;
+    std::ofstream(fbx,std::ios::binary) << "invalid file";
+    Require(parser.Execute("model.reload",camera,scene).starts_with("[ERROR]") &&
+            parser.Execute(openFbx,camera,scene).starts_with("[ERROR]") &&
+            scene.model==lastModel && rendered==shot(),"failed FBX load rollback");
+    run("model.transform.reset");
+    run("model.material.reset");
+    Require(scene.modelPosition==Scene::ModelStart && scene.modelTint==cy::Vec3f(.76f,.78f,.80f)
+            && scene.modelRoughness==.32f && scene.modelScale==1.f,"custom model reset defaults");
+    fs::remove(fbx);
+    run("model.clear");
+    Require(shot()!=rendered,"FBX invisible");
+    std::cout<<"Model picker, FBX transforms, reload and rollback passed."<<std::endl;
+    run("model.load Assets/Models/Flute.obj");
+    Require(scene.modelPosition==Scene::BuiltinStart,"built-in vase placement");
+    run("reset");
+    Require(!scene.model && camera.Speed()==20,"model reset");
+    std::cout<<"Model CPU, Unicode load, rollback, lighting and lifetime checks passed."<<std::endl;
+}
+
+void CheckPostProcessing()
+{
+    constexpr int w = 960, h = 540;
+    Renderer renderer;
+    Camera camera;
+    Scene scene;
+    CommandParser parser("framecheck-presets");
+    auto cmd = [&](const char* s) { return parser.Execute(s, camera, scene); };
+    Require(renderer.Initialize() && scene.post.dithering, "default dither");
+    Require(cmd("post.dither off").ends_with("dither=off") && !scene.post.dithering, "disable dither");
+    Require(cmd("post.dither invalid").starts_with("[ERROR]") && !scene.post.dithering, "invalid dither");
+    cmd("post.exposure -2");
+    cmd("post.tone aces");
+    const auto saved = cmd("post.info");
+    for (auto invalid : {"post.exposure 6", "post.exposure nan", "post.tone bad", "post.tone aces x"})
+        Require(cmd(invalid).starts_with("[ERROR]") && cmd("post.info")==saved, "invalid post command");
+    Require(cmd("save display").starts_with("[SAVED]"), "save test scene");
+    cmd("post.reset");
+    Require(cmd("load display").starts_with("[LOADED]") && !scene.post.dithering && cmd("post.info")==saved,
+            "LTC10 preset preserves display");
+    scene = {};
+    camera = {};
+    scene.post.dithering = false;
+
+    // Reference includes the same tone curve and gamma, but no 8-bit conversion.
+    ViewportTarget target;
+    Require(target.Resize(w,h), "dither viewport");
+    target.Bind();
+    GLuint buffer;
+    glGenRenderbuffers(1, &buffer);
+    glBindRenderbuffer(GL_RENDERBUFFER, buffer);
+    glRenderbufferStorage(GL_RENDERBUFFER, GL_RGBA32F, w,h);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, buffer);
+    Require(glCheckFramebufferStatus(GL_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE, "float reference");
+    renderer.Render(scene,camera,w,h);
+    glReadBuffer(GL_COLOR_ATTACHMENT0);
+    std::vector<float> ref(w*h*4);
+    glReadPixels(0,0,w,h,GL_RGBA,GL_FLOAT,ref.data());
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, target.Color(), 0);
+    glDeleteRenderbuffers(1,&buffer);
+    auto shot = [&](const char* name = nullptr) {
+        renderer.Render(scene,camera,w,h);
+        std::vector<unsigned char> out(w*h*4);
+        glReadPixels(0,0,w,h,GL_RGBA,GL_UNSIGNED_BYTE,out.data());
+        Require(glGetError()==GL_NO_ERROR, "dither viewport readback");
+        if (name) {
+            std::ofstream file(name, std::ios::binary);
+            file.write(reinterpret_cast<const char*>(out.data()), out.size());
+            Require(file.good(), "dither capture");
+        }
+        return out;
+    };
+    const auto off = shot("band-off.rgba");
+    Require(cmd("post.dither on").ends_with("dither=on") && scene.post.dithering, "enable dither");
+    const auto on = shot("band-on.rgba");
+    Require(on == shot(), "static dither changed on next frame");
+    float maxRoundError=0;
+    for (size_t i=0; i<on.size(); i+=4) {
+        maxRoundError=(std::max)(maxRoundError,std::abs(off[i]-255*ref[i]));
+
+        Require(on[i]==on[i+1] && on[i]==on[i+2] && on[i+3]==off[i+3], "gray or alpha changed");
+        Require(std::abs(on[i]-off[i])<=1 && std::abs(on[i]-255*ref[i])<=1.401f, "dither amplitude");
+        if (ref[i]==0) Require(on[i]==0, "dither lifted black");
+    }
+
+    std::cout << "8-bit rounding max -> " << maxRoundError << std::endl;
+    // Check noise at integer and half-integer levels separately. A single
+    // aggregate mean can miss repeated stripes of low and high variance.
+    int samples[2]{};
+    double error2[2]{};
+    for (int y=16; y<144; ++y) for (int x=96; x<864; ++x) {
+        const int i=(w*y+x)*4;
+        const double code=ref[i]*255.;
+        const double frac=std::abs(code-std::round(code));
+        if (frac>.05 && frac<.45) continue;
+        const int bin=frac>.25;
+        ++samples[bin];
+        error2[bin]+=(on[i]-code)*(on[i]-code);
+    }
+    for (int b=0; b<2; ++b) {
+        const double rms=std::sqrt(error2[b]/samples[b]);
+        std::cout << "Dither RMS group " << b << " -> " << rms << std::endl;
+        Require(samples[b]>1000 && rms>.45 && rms<.55, "uneven dither across code levels");
+    }
+
+    // Compare mean display-code error in 8x8 blocks of the dark foreground.
+    double before=0, after=0;
+    int tiles=0;
+    for (int y=16; y<144; y+=8) for (int x=96; x<864; x+=8) {
+        double a=0, b=0;
+        for (int j=y; j<y+8; ++j) for (int k=x; k<x+8; ++k) {
+            int i=(j*w+k)*4;
+            a+=off[i]-255.0*ref[i];
+            b+=on[i]-255.0*ref[i];
+        }
+        before+=std::abs(a)/64;
+        after+=std::abs(b)/64;
+        ++tiles;
+    }
+    std::cout << "Dither MAE " << before/tiles << " -> " << after/tiles << std::endl;
+    Require(after < before*.6, "dark gradient quantization");
+
+    // If the light were clipped to 1 before exposure, 8 and 4 would look identical.
+    scene.light.SetIntensity(8);
+    cmd("post.dither off");
+    cmd("post.exposure -4");
+    cmd("post.tone linear");
+    const auto eight=shot();
+    // Sample the emitter, which sits above the image center in the default view.
+    const size_t center=4*(315*w+480);
+    Require(off[center]==212, "default lamp probe");
+    auto code = [](float x) { return int(std::round(255*std::pow(x,1.f/2.2f))); };
+    Require(std::abs(eight[center]-code(.5f))<=1, "HDR 8 at -4 EV");
+    scene.light.SetIntensity(4);
+    Require(std::abs(shot()[center]-code(.25f))<=1, "HDR 4 at -4 EV");
+    cmd("post.exposure -3");
+    Require(std::abs(shot()[center]-eight[center])<=1, "exposure stop");
+    cmd("post.tone reinhard");
+    Require(std::abs(shot()[center]-code(1.f/3))<=1, "Reinhard curve");
+    cmd("post.tone aces");
+    Require(std::abs(shot()[center]-code(.616307f))<=1, "ACES fit curve");
+    Require(scene.light.Intensity()==4 && cmd("post.reset").ends_with("dither=on"), "post reset");
+    scene.floor.Select("wood");
+    scene.post.dithering = false;
+    const auto woodOff = shot("band-wood-off.rgba");
+    scene.post.dithering = true;
+    const auto woodOn = shot("band-wood-on.rgba");
+    Require(woodOff!=woodOn && woodOn==shot(), "static wood dither");
+    for (size_t i=0; i<woodOn.size(); ++i)
+        Require(std::abs(woodOn[i]-woodOff[i])<=1, "wood dither amplitude");
+    scene.light.SetIntensity(5);
+    cmd("post.reset");
+    shot("post-reinhard.rgba");
+    cmd("post.tone aces");
+    shot("post-aces.rgba");
+    cmd("post.tone linear");
+    shot("post-linear.rgba");
+    glBindFramebuffer(GL_FRAMEBUFFER,0);
+}
+
+void CheckFloors()
+{
+    Renderer renderer;
+    Require(renderer.Initialize(),"floor renderer");
+    Camera camera;
+    Scene scene;
+    auto& floor = scene.floor;
+    CommandParser parser("framecheck-presets");
+    auto run = [&](const std::string& cmd) {
+        auto answer = parser.Execute(cmd,camera,scene);
+        if (answer.starts_with("[ERROR]")) throw std::runtime_error(cmd+" "+answer);
+        return answer;
+    };
+    auto shot = [&](const char* name = nullptr) {
+        renderer.Render(scene,camera,960,540);
+        auto pixels = ReadFrame();
+        Require(glGetError()==GL_NO_ERROR,"floor texture state");
+        if (name) {
+            std::ofstream file(std::string(name)+".rgba",std::ios::binary);
+            file.write(reinterpret_cast<char*>(pixels.data()),pixels.size());
+            Require(file.good(),"floor capture");
+        }
+        return pixels;
+    };
+    std::ofstream("framecheck-presets/ltc-v4.txt") <<
+        "LTC4\n2.5 2.5 2 .25\n0 15 20\n0 6 19 2\n60 .07 1 0 0\n0\n1 1 1\n1 1 1\n1 1 1\n";
+    run("load v4");
+    Require(floor.legacy && floor.f0==.04f,"LTC4 shader migration");
+    // Look at a nearly mirror-like floor and the emitter at the same time.
+    run("reset");
+    run("camera.rotation 0 9");
+    run("camera.position 0 3 9");
+    run("material.preset polished");
+    run("material.roughness 0.04");
+    run("light.intensity 5");
+    run("light.size 3 3");
+    for (auto key : AreaLight::Keys) {
+        run(std::string("light.shape ")+key);
+        if (scene.light.shape==AreaLight::Shape::Ellipse) run("light.radii 1.7 0.94");
+        if (scene.light.shape==AreaLight::Shape::Triangle) run("light.size 3 2.8");
+        if (scene.light.shape==AreaLight::Shape::Polygon) run("light.sides 6");
+        if (scene.light.shape==AreaLight::Shape::Star) run("light.inner 0.62");
+        const auto image=shot((std::string("shape-")+key).c_str());
+        Require(image==shot(),"shape frame unstable");
+    }
+    const auto star=shot();
+    run("light.demo");
+    Require(shot()==star,"star demo differs from manual setup");
+    run("material.roughness 0.25");
+    const auto blurred=shot("star-rough");
+    // Top-left screen coordinates: two legs of the emitter and their reflections
+    // must be separated by the concave notch, even on the specular-only floor.
+    auto red=[](const Pixels& f,int x,int y){return f[4*((539-y)*960+x)];};
+    for (int y : {244,376})
+        Require(red(star,460,y)>180 && red(star,500,y)>180 && red(star,480,y)<65,
+                "star notch filled on panel or floor");
+    Require(red(blurred,480,376)>red(star,480,376)+80 && red(blurred,480,244)==0,
+            "roughness softens only the reflection");
+    run("light.inner 0.95");
+    run("material.roughness 0.04");
+    Require(shot()!=star,"inner radius changed no pixels");
+    run("light.demo");
+    run("light.roll 36");
+    auto rolled=shot("star-roll");
+    Require(red(rolled,480,244)>180 && red(rolled,480,376)>180,
+            "roll must rotate both star and reflection");
+    run("light.demo");
+    run("light.rotation 32 20 23");
+    const auto tilted=shot("star-tilted");
+    Require(star!=tilted,"rotation did not change the frame");
+    run("save star");
+    const auto starInfo=run("info");
+    for (auto bad : {"light.shape unknown","light.radius -1","light.inner 2","light.rotation 13 0 181",
+                     "light.pitch nan","light.size 2 3","light.sides 5"}) {
+        Require(parser.Execute(bad,camera,scene).starts_with("[ERROR]") && run("info")==starInfo,
+                "invalid geometry command changed state");
+    }
+    run("light.rotation.reset");
+    Require(shot()==star,"rotation reset must preserve shape");
+    run("reset");
+    run("load star");
+    Require(shot()==tilted && run("info")==starInfo,"rotated star snapshot");
+    run("light.rotation 180 0 0");
+    const auto back=shot("star-back");
+    for (size_t y=0; y<back.size(); y+=4*960)
+        Require(back[y+480*4]<2,"back face must not radiate toward the camera");
+    run("light.shape polygon");
+    for (const auto cmd : {"light.sides 2","light.sides 33","light.sides 3.5"})
+        Require(parser.Execute(cmd,camera,scene).starts_with("[ERROR]") && scene.light.sides==6,
+                "reject invalid polygon side count");
+    run("light.sides 32");
+    run("light.radius 5");
+    run("light.rotation 20 25 42");
+    shot("clipped");
+    run("light.sweep on");
+    scene.light.Advance(2.);
+    Require(scene.light.Center().x==5 && scene.light.yaw==20 && scene.light.sides==32,"sweep and pose");
+    run("reset");
+    // With no fill, the floor behind the one-sided lamp must merge into the
+    // background. Probe actual floor pixels (bottom-left origin), not the sky.
+    run("reset");
+    Require(floor.fresnel && floor.refine,"Fresnel default");
+    run("material.preset wood");
+    Require(floor.ambient==0 && floor.metallic==0 && floor.albedoGain>1, "wood material defaults");
+    run("light.intensity 10");
+    run("camera.rotation 0 5");
+    run("camera.position 0 2 20");
+    const auto woodDefault=shot();
+    const auto woodBase=floor.maps[Material::Base].image;
+    run("material.gain 1");
+    run("material.roughness 0.25");
+    run("material.f0 0.1");
+    run("material.pom off");
+    run("material.map normal off");
+    run("material.reset");
+    Require(floor.preset=="wood" && floor.maps[Material::Base].image==woodBase &&
+            floor.maps[Material::Normal].enabled && floor.pom && floor.albedoGain==4 &&
+            floor.Roughness()==.58f && floor.f0==.035f && shot()==woodDefault,
+            "reset wood parameters without replacing its maps");
+    run("material.map base off");
+    const auto noBase=shot();
+    run("material.gain 1");
+    Require(noBase==shot(),"gain must not affect an inactive base map");
+    run("material.preset wood");
+    run("save woodgain");
+    run("material.gain 1");
+    Require(woodDefault!=shot(),"wood gain has no effect");
+    run("load woodgain");
+    Require(woodDefault==shot() && floor.albedoGain>1,"wood gain round trip");
+    for (auto z : {"8","20","60"}) {
+        run(std::string("camera.position 0 2 ")+z);
+        const auto current=shot((std::string("woodA")+z).c_str());
+        run("light.intensity 2");
+        const auto atDefault=shot((std::string("woodDefaultA")+z).c_str());
+        run("light.intensity 10");
+        const auto preset=floor;
+        // Recreate the Phase 6.1 wood in the same lighting for an A/B comparison.
+        run("material.gain 1");
+        run("material.roughness 0.45");
+        run("material.f0 0.04");
+        const auto previous=shot((std::string("woodBefore")+z).c_str());
+        run("light.intensity 2");
+        const auto oldDefault=shot((std::string("woodDefaultBefore")+z).c_str());
+        run("light.intensity 10");
+        auto warmth = [](const Pixels& frame) {
+            long long total=0;
+            for (size_t i=0; i<frame.size(); i+=4) total+=int(frame[i])-frame[i+2];
+            return total;
+        };
+        Require(warmth(current)>warmth(previous) && warmth(atDefault)>warmth(oldDefault),
+                "lit wood has lost its warm color");
+        // At this camera position only the bottom of the frame contains floor.
+        // The emitter and sky must remain byte-identical.
+        for (size_t i=4*960*320; i<current.size(); ++i)
+            Require(current[i]==previous[i],"wood changed unlit area or emitter");
+        floor=preset;
+    }
+    // Preserve the historical Fresnel test's material, including its thresholds.
+    run("material.gain 1");
+    run("material.roughness 0.45");
+    run("material.f0 0.04");
+    for (auto z : {"8","20","60"}) {
+        run("camera.rotation 0 5");
+        run(std::string("camera.position 0 2 ")+z);
+        run("material.refine off");
+        const auto oldWood=shot((std::string("oldWood")+z).c_str());
+        run("material.refine on");
+        const auto newWood=shot((std::string("newWood")+z).c_str());
+        // Scan up to the first row of the white panel (display code 244).
+        // Count bright floor pixels in display codes, separate from linear GGX tests.
+        auto bright = [](const Pixels& frame) {
+            int count=0;
+            for (size_t row=0; row<frame.size(); row+=960*4) {
+                if (frame[row+480*4+1]>230) return count;
+                for (size_t i=row+1; i<row+960*4; i+=4) count += frame[i]>=150;
+            }
+            return -1;
+        };
+        const int before=bright(oldWood), after=bright(newWood);
+        Require(after>0 && after<before,"wood highlight should narrow without disappearing");
+        if (std::string(z)=="8") Require(2*after>before,"near wood highlight overcorrected");
+    }
+    run("material.refine off");
+    run("save unrefined");
+    run("material.refine on");
+    run("load unrefined");
+    Require(!floor.refine && floor.fresnel,"refinement preset");
+    run("reset");
+    run("material.preset black");
+    run("camera.position 0 1 12");
+    run("material.fresnel off");
+    const auto offFrame=shot("fresnelOff");
+    run("save constant");
+    run("material.fresnel on");
+    Require(shot("fresnelOn")!=offFrame && run("info").find("fresnel=on")!=std::string::npos,
+            "grazing Fresnel effect and log");
+    run("load constant");
+    Require(!floor.fresnel && shot()==offFrame,"restore disabled Fresnel");
+    run("reset");
+    run("camera.position 0 4 10");
+    for (auto key : {"stone","wood","tile","concrete"}) {
+        run(std::string("material.preset ")+key);
+        Require(floor.ambient==0,"floor preset added ambient light");
+        const auto dark = shot((std::string(key)+"Dark").c_str());
+        run("material.ambient 0.055");
+        const auto fill = shot((std::string(key)+"Fill").c_str());
+        int visible = 0;
+        for (int y=270; y<305; ++y) for (int x=160; x<360; ++x) {
+            const auto i=4*(960*y+x);
+            Require(!(dark[i] || dark[i+1] || dark[i+2]), "light leaking behind lamp");
+            if (fill[i] || fill[i+1] || fill[i+2]) ++visible;
+        }
+        Require(visible>6500,"probe must cover textured floor, ambient slider must work");
+        run("material.ambient 0");
+        run("light.intensity 0");
+        const auto off = shot();
+        for (size_t i=0; i<off.size(); i+=4)
+            Require(!(off[i] || off[i+1] || off[i+2]),"unlit floor not black");
+        Require(off!=dark,"direct reflection missing");
+        run("light.reset");
+    }
+    run("material.demo");
+    Require(floor.ambient==0,"floor demo added ambient light");
+    const auto full = shot("stone");
+    Require(floor.pom && !floor.legacy && full==shot(),"stable floor");
+    run("material.pom off");
+    const auto normal = shot("normal");
+    run("material.map normal off");
+    const auto flat = shot("flat");
+    Require(full!=normal && normal!=flat,"normal and POM must each affect the image");
+    run("material.strength 0");
+    run("material.map normal on");
+    Require(flat==shot(),"zero normal strength");
+    run("material.strength 1.25");
+    run("material.pom on");
+    run("material.map height off");
+    Require(normal==shot(),"missing height fallback");
+    run("material.map height on");
+    run("material.depth 0");
+    Require(normal==shot(),"zero POM");
+    run("material.depth 0.048");
+    for (auto slot : {"base","roughness"}) {
+        run(std::string("material.map ")+slot+" off");
+        Require(full!=shot(),"map disabled");
+        run(std::string("material.map ")+slot+" on");
+    }
+    run("material.map ao off");
+    Require(full==shot(),"AO must not darken direct lighting");
+    run("material.ambient 0.055");
+    const auto fillOnly = shot();
+    run("material.map ao on");
+    Require(fillOnly!=shot(),"AO must modulate ambient lighting");
+    run("material.ambient 0");
+    run("light.phase 0.25");
+    Require(full!=shot("sweepStone"),"light sweep on stone");
+    run("light.phase 0");
+    run("camera.position 2.45 1.45 2.2");
+    Require(full!=shot("sideStone"),"lateral view");
+    run("camera.position 1.45 1.45 2.2");
+    for (auto key : {"wood","tile","concrete","gold","copper","plastic"}) {
+        run(std::string("material.preset ")+key);
+        Require(full!=shot(key),"distinct preset");
+    }
+    run("material.preset tile");
+    run("material.tiling 1.4 2.5");
+    run("material.offset -0.22 0.4");
+    run("material.flipy on");
+    run("material.map normal off");
+    run("material.f0 0.09");
+    run("material.base 0.9 0.8 0.7");
+    run("material.metallic 0.1");
+    run("material.ambient 0.125");
+    const auto original = shot();
+    const auto info=run("info");
+    run("save floor");
+    run("reset");
+    run("load floor");
+    Require(original==shot() && info==run("info"),"LTC10 preset round trip");
+    std::ifstream current("framecheck-presets/ltc-floor.txt");
+    std::string body((std::istreambuf_iterator<char>(current)), {});
+    Require(body.starts_with("LTC10\n"),"LTC10 format");
+    body.resize(body.rfind('\n',body.size()-2)+1);
+    std::ofstream("framecheck-presets/ltc-badpost.txt") << body << "6 aces 0\n";
+    Require(parser.Execute("load badpost",camera,scene).starts_with("[ERROR]") &&
+            run("info")==info,"bad exposure must not change scene");
+    body.replace(0,5,"LTC9");
+    std::ofstream("framecheck-presets/ltc-old9.txt") << body;
+    run("post.exposure 3");
+    run("load old9");
+    Require(shot()==original && run("info")==info,"LTC9 defaults");
+    body.resize(body.rfind('\n',body.size()-2)+1);
+    std::ofstream("framecheck-presets/ltc-invalid9.txt") << body;
+    Require(parser.Execute("load invalid9",camera,scene).starts_with("[ERROR]") &&
+            run("info")==info,"missing geometry must not change scene");
+    body[3]='8';
+    std::ofstream("framecheck-presets/ltc-old8.txt") << body;
+    run("light.shape star");
+    run("light.pitch 55");
+    run("load old8");
+    Require(shot()==original && run("info")==info,"LTC8 restores unrotated rectangle");
+    body.resize(body.size()-2);
+    std::ofstream("framecheck-presets/ltc-invalid8.txt") << body;
+    Require(parser.Execute("load invalid8",camera,scene).starts_with("[ERROR]") &&
+            run("info")==info,"missing gain must not change scene");
+    std::ofstream("framecheck-presets/ltc-invalidgain.txt") << body << "7\n";
+    Require(parser.Execute("load invalidgain",camera,scene).starts_with("[ERROR]") &&
+            run("info")==info,"out-of-range gain changed scene");
+    body[3]='7';
+    std::ofstream("framecheck-presets/ltc-old7.txt") << body;
+    run("material.gain 4");
+    run("load old7");
+    Require(floor.albedoGain==1 && original==shot(),"LTC7 keeps original albedo");
+    body.resize(body.size()-2);
+    std::ofstream("framecheck-presets/ltc-invalid7.txt") << body;
+    Require(parser.Execute("load invalid7",camera,scene).starts_with("[ERROR]") &&
+            run("info")==info,"incomplete LTC7 must not change scene");
+    body[3]='6';
+    std::ofstream("framecheck-presets/ltc-old6.txt") << body;
+    run("material.refine off");
+    run("load old6");
+    Require(floor.refine && original==shot(),"LTC6 enables refinement");
+    body.resize(body.size()-2);
+    std::ofstream("framecheck-presets/ltc-invalid6.txt") << body;
+    Require(parser.Execute("load invalid6",camera,scene).starts_with("[ERROR]") &&
+            run("info")==info,"incomplete LTC6 must not change scene");
+    body[3]='5';
+    std::ofstream("framecheck-presets/ltc-old5.txt") << body;
+    run("load old5");
+    Require(!floor.fresnel && shot()!=original,"LTC5 keeps constant F0");
+    run("material.fresnel on");
+    Require(shot()==original,"restore LTC6 response");
+
+    namespace fs = std::filesystem;
+    const fs::path custom = fs::path("framecheck-presets") /
+        (std::to_wstring(GetTickCount64())+L" \u5730\u677f.jpg");
+    fs::copy_file("Assets/Floors/pavement_03_rough_1k.jpg",custom,fs::copy_options::none);
+    const auto text = custom.u8string();
+    run("material.import metallic \""+std::string(text.begin(),text.end())+"\"");
+    auto imported = shot();
+    Require(imported!=original && floor.preset=="custom","Unicode metallic map");
+    run("save imported");
+    const auto metalMap=floor.maps[Material::Metal];
+    run("material.reset");
+    Require(floor.preset=="custom" && floor.maps[Material::Metal].image==metalMap.image &&
+            floor.maps[Material::Metal].path==metalMap.path && floor.ambient==0 && floor.f0==.04f,
+            "custom reset must retain imported textures");
+    run("material.clear all");
+    Require(!floor.maps[Material::Normal].image,"clear all maps");
+    run("load imported");
+    Require(shot()==imported,"restore custom");
+    for (auto cmd : {"material.import base missing-file.png","material.map x on","material.depth -1",
+                     "material.gain 0","material.gain 6.1","material.gain nan","material.f0 1","material.tiling 1 nan","material.preset mystery","material.flipy maybe","material.fresnel maybe","material.refine maybe"}) {
+        Require(parser.Execute(cmd,camera,scene).starts_with("[ERROR]"),cmd);
+        Require(shot()==imported,"invalid input changed floor");
+    }
+    run("material.import metallic Assets/Floors/floor_tiles_06_rough_1k.jpg");
+    Require(shot()!=imported,"replace same slot");
+    run("material.clear metallic");
+    Require(shot()==original,"clear metallic restores scalar");
+    fs::remove(custom);
+    Require(run("load imported").find("[WARN]")!=std::string::npos && original==shot(),"missing custom fallback");
+    std::cout << "PBR, maps, normal, POM, Fresnel, refinement, albedo gain, shapes, LTC4/5/6/7/8/9/10, Unicode and fallback checks passed." << std::endl;
+}
+
+void CheckPanel()
+{
+    Renderer renderer;
+    Require(renderer.Initialize(), "panel renderer");
+    Scene scene;
+    Camera camera;
+    InputManager input(camera, scene);
+    std::optional<ControlPanel> editor;
+    auto& panel = editor.emplace();
+    Require(panel.Initialize(nullptr), "panel initialization");
+    auto frame = [&](int w = 1280, int h = 820) {
+        panel.DrawFrame(renderer, scene, camera, input, w, h);
+        Require(glGetError() == GL_NO_ERROR, "panel render error");
+    };
+    auto capture = [](const char* name) {
+        Pixels pixels(1280 * 820 * 4);
+        glReadBuffer(GL_BACK);
+        glReadPixels(0, 0, 1280, 820, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+        std::ofstream file(name, std::ios::binary);
+        file.write(reinterpret_cast<const char*>(pixels.data()), pixels.size());
+        Require(file.good(), "panel capture");
+    };
+
+    auto window = [](const char* name) {
+        auto* win = ImGui::FindWindowByName(name);
+        Require(win && win->DockNode && win->DockIsActive, name);
+        return win;
+    };
+    for (int i = 0; i < 5; ++i) frame();
+    capture("panel.rgba");
+    auto* controls = window("Control Panel");
+    auto checkSceneArea = [&] {
+        auto* sceneView = window("Viewport");
+        Require(sceneView->DockNode->IsNoTabBar() && sceneView->InnerRect.Min.y == sceneView->Pos.y,
+                "unused viewport tab strip");
+        Require(sceneView->Pos.y == ImGui::GetMainViewport()->WorkPos.y,
+                "scene must start just below the menu");
+    };
+    checkSceneArea();
+    auto* view = window("Viewport");
+    auto* log = window("Debug Log");
+    Require(controls->Pos.x < view->Pos.x && view->Pos.x == log->Pos.x &&
+            view->Pos.y < log->Pos.y && controls->Size.y > view->Size.y, "three dock layout");
+
+    auto& io = ImGui::GetIO();
+    auto move = [&](float x, float y) {
+        io.AddMousePosEvent(x,y);
+        frame();
+    };
+    auto press = [&](bool down) {
+        io.AddMouseButtonEvent(0, down);
+        frame();
+    };
+    auto drag = [&](float x, float y, float endX, float endY) {
+        move(x,y);
+        press(true);
+        move(endX,endY);
+        frame();
+        press(false);
+        frame();
+    };
+
+    ImGui::SetScrollY(controls, controls->ScrollMax.y);
+    for (int i=0; i<3; ++i) frame();
+    capture("post-controls.rgba");
+    ImGui::SetScrollY(controls, 0.f);
+    for (int i=0; i<3; ++i) frame();
+
+    // Test the default layout at 1280 x 820, using actual ImGui input events.
+    drag(115,306,115,306); // Frame-time overlay
+    for (int i=0; i<185; ++i) frame();
+    capture("timing.rgba");
+    drag(22,258,22,258);
+    drag(120,258,120,258);
+    Require(camera.smoothing && camera.invertY, "camera checkboxes");
+    drag(22,258,22,258);
+    drag(120,258,120,258);
+    const float step=ImGui::GetFrameHeightWithSpacing();
+    drag(62,365+step,165,365+step);
+    Require(scene.light.Width() > 6 && camera.Yaw() == 0, "light slider or camera isolation");
+    drag(60,419+step,220,419+step);
+    Require(scene.light.Intensity()==10,"intensity slider maximum");
+    scene.light.SetIntensity(2);
+    drag(52,500+step,52,500+step);
+    Require(scene.light.Sweeping(), "play sweep");
+    drag(60,473+step,165,473+step);
+    Require(!scene.light.Sweeping() && scene.light.Center().x < -3, "cycle slider");
+    drag(139,500+step,139,500+step);
+    Require(scene.light.Center().x == 0, "center light");
+    drag(120,554,180,554);
+    Require(scene.light.yaw>40,"light yaw slider");
+    drag(60,635,60,635);
+    Require(scene.light.yaw==0,"reset rotation");
+    drag(60,609+4*step,167,609+4*step);
+    Require(scene.floor.Roughness()>.65f,"floor roughness slider");
+    scene.floor = {};
+    drag(115,306,115,306); // Hide timing overlay for the material capture.
+    move(23,10);
+    press(true);
+    press(false);
+    frame();
+    auto& menu = ImGui::GetCurrentContext()->OpenPopupStack;
+    Require(menu.Size==1 && menu[0].Window,"Scene menu");
+    move(menu[0].Window->Pos.x+36,menu[0].Window->Pos.y+ImGui::GetStyle().WindowPadding.y+8);
+    press(true);
+    press(false);
+    move(800,400);
+    for(int i=0;i<4;++i) frame();
+    Require(scene.floor.preset=="stone" && scene.floor.pom,"floor demo menu");
+    capture("demo.rgba");
+    const float hintHeight=ImGui::GetTextLineHeightWithSpacing();
+    const float fresnelY=323+hintHeight;
+    drag(22,fresnelY,22,fresnelY);
+    Require(!scene.floor.fresnel,"Fresnel panel off");
+    drag(22,fresnelY,22,fresnelY);
+    Require(scene.floor.fresnel,"Fresnel panel on");
+    const float reliefY=376+ImGui::GetFrameHeightWithSpacing()+hintHeight;
+    drag(102,reliefY,102,reliefY);
+    Require(!scene.floor.pom,"POM toggle");
+    drag(22,reliefY,22,reliefY);
+    Require(!scene.floor.maps[Material::Normal].enabled,"normal toggle");
+    const auto stoneBase=scene.floor.maps[Material::Base].image;
+    drag(165,786,165,786); // Reset material
+    Require(scene.floor.preset=="stone" && scene.floor.maps[Material::Base].image==stoneBase &&
+            scene.floor.maps[Material::Normal].enabled && scene.floor.pom &&
+            scene.floor.Roughness()==.36f, "panel reset must keep the selected stone");
+    move(23,10);
+    press(true); press(false); frame();
+    Require(menu.Size==1 && menu[0].Window,"open demos");
+    move(menu[0].Window->Pos.x+36,menu[0].Window->Pos.y+ImGui::GetStyle().WindowPadding.y+8+ImGui::GetTextLineHeightWithSpacing());
+    press(true); press(false);
+    move(800,400);
+    for (int i=0;i<4;++i) frame();
+    Require(scene.light.shape==AreaLight::Shape::Star && scene.floor.preset=="polished","star demo menu");
+    capture("star-panel.rgba");
+    drag(60,209,145,209);
+    Require(scene.light.innerRatio>.5f && scene.light.Radius()==1.5f,"star inner radius slider");
+    scene = {};
+    camera = {};
+    frame();
+    drag(800,400,840,420);
+    Require(camera.Yaw() == 0 && camera.Pitch() == 15, "left drag moved camera");
+    auto right = [&](bool down) {
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right, down);
+        frame();
+    };
+    move(120,320);
+    right(true);
+    move(800,400);
+    Require(!input.Flying(), "right drag from controls");
+    right(false);
+    frame();
+    const auto eye = camera.Position();
+    io.AddKeyEvent(ImGuiKey_W,true);
+    io.AddMouseWheelEvent(0,1);
+    frame();
+    frame();
+    Require(camera.Position() == eye && camera.Speed() == 20, "W or wheel outside capture");
+    io.AddKeyEvent(ImGuiKey_W,false);
+    frame();
+    right(true);
+    Require(input.Flying(), "right click on viewport");
+    move(840,360);
+    Require(std::abs(camera.Yaw()+2.8f)<0.001f && std::abs(camera.Pitch()-12.2f)<0.001f && camera.Position() == eye, "mouse look");
+    io.AddMouseWheelEvent(0,1);
+    frame();
+    Require(camera.Speed() == 25 && camera.Position() == eye, "wheel changed position");
+    io.AddKeyEvent(ImGuiKey_W,true);
+    frame();
+    frame();
+    Require(camera.Position().z < eye.z && camera.Position().x > eye.x, "W in viewport");
+    Require(camera.Position().y < eye.y, "default Fly must follow downward pitch");
+    capture("fly.rgba");
+    io.AddKeyEvent(ImGuiKey_E,true);
+    frame();
+    Require(camera.Position().y > eye.y, "E with W in viewport");
+    io.AddKeyEvent(ImGuiKey_E,false);
+    io.AddKeyEvent(ImGuiKey_Q,true);
+    const float raised = camera.Position().y;
+    frame();
+    frame();
+    Require(camera.Position().y < raised, "Q with W in viewport");
+    io.AddKeyEvent(ImGuiKey_Q,false);
+    right(false);
+    const auto stopped = camera.Position();
+    move(850,400);
+    frame();
+    Require(!input.Flying() && camera.Position() == stopped && std::abs(camera.Yaw()+2.8f)<0.001f, "RMB release");
+    right(true);
+    Require(input.Flying(), "recapture");
+    panel.SetWindowActive(false, input);
+    const auto unfocused = camera.Position();
+    frame();
+    panel.SetWindowActive(true, input);
+    frame();
+    Require(!input.Flying() && camera.Position() == unfocused, "focus loss");
+    right(false);
+    io.AddKeyEvent(ImGuiKey_W,false);
+    frame();
+    camera = {};
+    drag(610,799,610,799);
+    io.AddInputCharactersUTF8("light.width 4");
+    frame();
+    io.AddKeyEvent(ImGuiKey_Enter,true);
+    frame();
+    io.AddKeyEvent(ImGuiKey_Enter,false);
+    frame();
+    Require(scene.light.Width() == 4, "log command");
+    io.AddKeyEvent(ImGuiKey_W,true);
+    frame();
+    io.AddKeyEvent(ImGuiKey_W,false);
+    frame();
+    Require(!input.Flying() && camera.Position() == Camera{}.Position(), "keyboard in log");
+    move(700,300);
+    right(true);
+    Require(input.Flying(), "return from command field");
+    io.AddMouseWheelEvent(0,-1);
+    frame();
+    right(false);
+    Require(camera.Speed() == 16 && camera.Position() == Camera{}.Position(), "wheel down");
+    const float before = view->Size.x;
+    const float divider = view->Pos.x - 2;
+    drag(divider,360,divider + 64,360);
+    Require(view->Size.x < before - 50 && camera.Yaw() == 0, "dock splitter");
+    capture("split.rgba");
+    const float savedWidth = view->Size.x;
+    size_t bytes;
+    const char* layout = ImGui::SaveIniSettingsToMemory(&bytes);
+    const std::string saved(layout, bytes);
+    Require(saved.find("DockSpace") != std::string::npos, "dock settings");
+    // Exercise View with mouse events in both directions, preserving the custom split.
+    auto toggleFromMenu = [&](bool returning, bool dither = false) {
+        auto* bar = ImGui::FindWindowByName("##MainMenuBar");
+        Require(bar && bar->Active, "missing main menu");
+        move(66, bar->Pos.y + bar->Size.y * 0.5f);
+        press(true);
+        press(false);
+        frame();
+        auto& menus = ImGui::GetCurrentContext()->OpenPopupStack;
+        Require(menus.Size == 1 && menus[0].Window, "View menu unreachable");
+        auto* popup = menus[0].Window;
+        const float padding = ImGui::GetStyle().WindowPadding.y + 8;
+        if (dither) capture("dithering-menu.rgba");
+        move(popup->Pos.x + 35, popup->Pos.y + (dither ? popup->Size.y - padding : padding));
+        if (returning) capture("focus-menu.rgba");
+        press(true);
+        press(false);
+        for (int i=0; i<3; ++i) frame();
+    };
+    auto checkFocus = [&] {
+        auto* focus = ImGui::FindWindowByName("##FocusView");
+        auto* bar = ImGui::FindWindowByName("##MainMenuBar");
+        const auto* screen = ImGui::GetMainViewport();
+        Require(bar && bar->Active && focus && focus->Active && !controls->Active && !log->Active,
+                "focus mode must keep only menu and scene");
+        Require(focus->Pos.y >= bar->Pos.y + bar->Size.y && focus->Pos.x == screen->WorkPos.x &&
+                focus->Pos.y == screen->WorkPos.y && focus->Size.x == screen->WorkSize.x &&
+                focus->Size.y == screen->WorkSize.y, "focus viewport overlaps menu");
+    };
+    toggleFromMenu(false);
+    checkFocus();
+    toggleFromMenu(false, true);
+    Require(!scene.post.dithering, "disable dither in viewport only");
+    toggleFromMenu(false, true);
+    Require(scene.post.dithering, "enable dither in viewport only");
+    checkFocus();
+    move(66, 10);
+    right(true);
+    Require(!input.Flying(), "menu started camera");
+    right(false);
+    toggleFromMenu(true);
+    Require(controls->Active && log->Active && view->Active && view->Size.x == savedWidth,
+            "return to custom layout via View");
+    checkSceneArea();
+    const float tabX = log->Pos.x + 70;
+    const float tabY = log->Pos.y + 10;
+    move(tabX, tabY);
+    press(true);
+    move(tabX, tabY - 60);
+    frame();
+    move(645, 245);
+    frame();
+    press(false);
+    frame();
+    Require(!log->DockIsActive, "log can undock");
+    // Shared dock nodes still need a way to select either window.
+    ImGui::DockBuilderDockWindow("Debug Log", view->DockNode->ID);
+    for (int i=0; i<5; ++i) frame();
+    Require(log->DockNode == view->DockNode && !view->DockNode->IsNoTabBar() &&
+            view->DockNode->TabBar && view->DockNode->TabBar->Tabs.Size == 2, "shared scene tabs");
+    panel.ResetLayout();
+    for (int i=0; i<4; ++i) frame();
+    Require(window("Viewport")->Size.x == before && window("Debug Log")->Pos.y > 500, "reset layout");
+    panel.Toggle();
+    frame();
+    frame();
+    checkFocus();
+    frame(800, 480);
+    frame(800, 480);
+    checkFocus();
+    frame();
+    frame();
+    move(100,200);
+    right(true);
+    Require(input.Flying(), "fly in viewport only");
+    right(false);
+    panel.Toggle();
+    for (int i = 0; i < 3; ++i) frame(800, 480);
+    Require(window("Viewport")->Size.x < 800 && window("Debug Log")->Pos.y < 480, "resize");
+    editor.reset();
+    auto& restarted = editor.emplace();
+    Require(restarted.Initialize(nullptr), "new editor");
+    ImGui::LoadIniSettingsFromMemory(saved.data(), saved.size());
+    for (int i=0; i<4; ++i) restarted.DrawFrame(renderer, scene, camera, input, 1280, 820);
+    Require(window("Viewport")->Size.x == savedWidth, "restored split on restart");
+    checkSceneArea();
+    // Read the actual post-ImGui back buffer at 150% UI scale, then compare
+    // with a direct render at exactly the physical dimensions of the image.
+    restarted.SetUiScale(1.5f);
+    restarted.ResetLayout();
+    scene = {};
+    camera = {};
+    for (int i=0; i<4; ++i) restarted.DrawFrame(renderer, scene, camera, input, 1280, 820);
+    capture("native-panel.rgba");
+    Require(window("Control Panel")->Size.x>450, "150% controls");
+    restarted.Toggle();
+    for (int i=0; i<4; ++i) restarted.DrawFrame(renderer, scene, camera, input, 1280, 820);
+    capture("native-focus.rgba");
+    auto* focus = ImGui::FindWindowByName("##FocusView");
+    Require(focus && focus->Active && focus->Pos.x==0 && focus->Size.x==1280,
+            "native focus width");
+    const int h=int(focus->Size.y);
+    Require(h>750 && h<820, "native focus height");
+    auto bottom = [&] {
+        Pixels pixels(1280*200*4);
+        glReadBuffer(GL_BACK);
+        glReadPixels(0,0,1280,200,GL_RGBA,GL_UNSIGNED_BYTE,pixels.data());
+        return pixels;
+    };
+    const auto composited=bottom();
+    renderer.Render(scene,camera,1280,h);
+    Require(composited==bottom(),"post-ImGui dither does not match viewport");
+    restarted.Toggle();
+    restarted.ResetLayout();
+    auto paint=[&] { restarted.DrawFrame(renderer,scene,camera,input,1280,820); };
+    for(int i=0;i<4;++i) paint();
+    auto clickItem=[&](float x, float y) {
+        auto& mouse=ImGui::GetIO();
+        mouse.AddMousePosEvent(x,y); paint();
+        mouse.AddMouseButtonEvent(0,true); paint();
+        mouse.AddMouseButtonEvent(0,false); paint(); paint();
+    };
+    const Camera beforeModel=camera;
+    clickItem(28,14);
+    auto& sceneMenu=ImGui::GetCurrentContext()->OpenPopupStack;
+    Require(sceneMenu.Size==1 && sceneMenu[0].Window,"model menu");
+    const auto popupPos=sceneMenu[0].Window->Pos;
+    clickItem(popupPos.x+55,popupPos.y+ImGui::GetStyle().WindowPadding.y+
+              2.5f*ImGui::GetTextLineHeightWithSpacing());
+    Require(scene.model && scene.modelTint.y>.6f,"model demo menu");
+    for(int i=0;i<3;++i) paint();
+    Require(camera.Position()==beforeModel.Position() && camera.Fov()==beforeModel.Fov() &&
+            camera.Speed()==beforeModel.Speed(),"demo menu moved camera");
+    capture("model-editor.rgba");
+    clickItem(28,14);
+    clickItem(popupPos.x+55,popupPos.y+ImGui::GetStyle().WindowPadding.y+
+              3.5f*ImGui::GetTextLineHeightWithSpacing());
+    Require(camera.Yaw()==-114 && camera.Radius()>=5.5f &&
+            camera.Speed()==beforeModel.Speed() && camera.Fov()==beforeModel.Fov(),"focus menu");
+    capture("model-focus.rgba");
+    // Show all category colors together without changing the saved editor layout.
+    auto* categories = window("Control Panel");
+    for (const char* label : {"1.  Camera", "2.  Area Light", "3.  Floor Material",
+                              "4.  Model", "5.  Post Processing", "6.  Presets"})
+        categories->StateStorage.SetInt(categories->GetID(label), 0);
+    ImGui::GetIO().AddMousePosEvent(750,350);
+    for (int i=0; i<4; ++i) paint();
+    Require(categories->ScrollMax.y==0, "collapsed panel categories");
+    capture("categories.rgba");
+    categories->StateStorage.SetInt(categories->GetID("4.  Model"), 1);
+    for (int i=0; i<3; ++i) paint();
+    const auto sourceId=ImHashStr("Source",0,categories->GetID("Model"));
+    const float modelX=categories->Pos.x+categories->Size.x*.25f;
+    float modelY=categories->Pos.y+20.f;
+    for (;modelY<categories->Pos.y+categories->Size.y;modelY+=12.f) {
+        ImGui::GetIO().AddMousePosEvent(modelX,modelY);
+        paint();
+        if (ImGui::GetCurrentContext()->HoveredId==sourceId) break;
+    }
+    Require(ImGui::GetCurrentContext()->HoveredId==sourceId,"source selector missing");
+    const auto eyeBefore=camera.Position();
+    for (int choice : {2,3,0,1}) {
+        clickItem(modelX,modelY);
+        Require(sceneMenu.Size==1 && sceneMenu[0].Window,"model picker popup");
+        const auto pos=sceneMenu[0].Window->Pos;
+        clickItem(pos.x+38,pos.y+ImGui::GetStyle().WindowPadding.y+
+                  (choice+.5f)*ImGui::GetTextLineHeightWithSpacing());
+        Require(choice ? scene.model && scene.model->Builtin()==&Model::Presets[choice-1]
+                       : !scene.model,"model picker item");
+        Require(camera.Position()==eyeBefore,"picker moved camera");
+    }
+    std::cout<<"Model selector interaction passed."<<std::endl;
+    ImGui::SetScrollY(categories,categories->ScrollMax.y);
+    for (int i=0;i<4;++i) paint();
+    auto activate=[&](const char* name) {
+        ImGui::ActivateItemByID(ImHashStr(name,0,categories->GetID("Model")));
+        paint(); paint();
+    };
+    activate("+");
+    Require(std::abs(scene.modelScale-1.1f)<1e-5f,"scale up button");
+    activate("-");
+    Require(std::abs(scene.modelScale-1.f)<1e-5f,"scale down button");
+    scene.modelScale=2.f;
+    scene.modelRotation.y=48;
+    scene.modelPosition.y=1.2f;
+    activate("1x");
+    Require(scene.modelScale==1.f && scene.modelRotation.y==48,"scale only button");
+    activate("Ground");
+    Require(scene.modelPosition.y==0.f && scene.modelRotation.y==48,"ground button");
+    scene.modelTint=cy::Vec3f(.2f,.4f,.7f);
+    scene.modelRoughness=.88f;
+    activate("Reset transform");
+    Require(scene.modelPosition==Scene::BuiltinStart && scene.modelRotation==cy::Vec3f(0.f)
+            && scene.modelRoughness==.88f,"transform reset button");
+    scene.modelScale=1.6f;
+    const auto floorBefore=scene.floor.base;
+    activate("Reset material");
+    Require(scene.modelScale==1.6f && scene.modelRoughness==.32f && scene.modelTint.x==.76f &&
+            scene.floor.base==floorBefore && camera.Position()==eyeBefore,"material reset button");
+    std::cout<<"Model transform and material buttons passed."<<std::endl;
+    // Test the actual image, not the window or an assumed screen origin.
+    activate("Reset transform");
+    scene.modelTint = {.28f,.68f,.68f};
+    scene.modelRoughness = .24f;
+    auto* vp = window("Viewport");
+    const ImVec2 mid=vp->InnerRect.GetCenter();
+    auto& keys=ImGui::GetIO();
+    auto point=[&](float dx, float dy) {
+        keys.AddMousePosEvent(mid.x+dx,mid.y+dy); paint();
+    };
+    auto left=[&](bool state) { keys.AddMouseButtonEvent(0,state); paint(); };
+    auto tap=[&](ImGuiKey key) {
+        keys.AddKeyEvent(key,true); paint(); keys.AddKeyEvent(key,false); paint();
+    };
+    auto focusVase=[&] {
+        camera.SetOrbit(-136,32,5.5f);
+        camera.SetTarget(scene.ModelPose().center);
+        point(230,112); paint();
+    };
+    focusVase();
+    capture("tools-select.rgba");
+    clickItem(mid.x,mid.y);
+    point(230,112); paint();
+    capture("tools-move.rgba");
+    point(0,-60);
+    Require(ImGuizmo::GetHoveredHandleType()==ImGuizmo::MT_MOVE_Y,"pick vase and hover Y");
+    const auto still=camera.Position();
+    left(true);
+    Require(restarted.EditingTransform(),"start Y drag");
+    point(0,-103); paint();
+    Require(scene.modelPosition.y>.1f && camera.Position()==still,"move Y in viewport");
+    capture("tools-drag.rgba");
+    tap(ImGuiKey_Escape); left(false);
+    Require(!restarted.EditingTransform() && scene.modelPosition==Scene::BuiltinStart,"cancel drag");
+    tap(ImGuiKey_E); point(230,112); paint();
+    capture("tools-rotate.rgba");
+    tap(ImGuiKey_R); point(230,112); paint();
+    capture("tools-scale.rgba");
+    point(0,0); left(true);
+    Require(restarted.EditingTransform(),"scale center hit");
+    point(30,0); paint();
+    Require(std::abs(scene.modelScale-1.3f)<.001f,"uniform center scale");
+    left(false);
+    Require(scene.modelPosition==Scene::BuiltinStart && camera.Position()==still,"scale moved origin");
+    activate("1x");
+    Require(scene.modelScale==1,"panel updates scale");
+    tap(ImGuiKey_Space); point(0,-60);
+    Require(ImGuizmo::GetHoveredHandleType()==ImGuizmo::MT_MOVE_Y,"space cycles to move");
+    left(true); point(0,-88); left(false);
+    Require(scene.modelPosition.y>.1f && !restarted.EditingTransform(),"Y drag commit");
+    activate("Ground");
+    Require(scene.modelPosition==Scene::BuiltinStart,"panel re-ground after drag");
+    std::cout<<"Gizmo selection, Y, scale, cancel and panel sync passed."<<std::endl;
+    auto startDrag=[&](float x, float y, ImGuizmo::MOVETYPE expected) {
+        point(x,y);
+        if (ImGuizmo::GetHoveredHandleType()!=expected)
+            std::cout<<"Gizmo hit expected "<<expected<<" actual "<<ImGuizmo::GetHoveredHandleType()<<std::endl;
+        left(true);
+        Require(ImGuizmo::GetActiveHandleType()==expected,"gizmo hit test");
+    };
+    startDrag(0,68,ImGuizmo::MT_MOVE_ZX);
+    point(36,78); paint(); left(false);
+    Require(scene.modelPosition.y==0 && std::abs(scene.modelPosition.x)>.03f &&
+            std::abs(scene.modelPosition.z-2.5f)>.03f,"XZ plane lost ground");
+    point(230,112); paint(); capture("tools-plane.rgba");
+    activate("Reset transform");
+    startDrag(73,37,ImGuizmo::MT_MOVE_X);
+    point(97,48); left(false);
+    Require(std::abs(scene.modelPosition.x)>.02f && scene.modelPosition.y==0 &&
+            scene.modelPosition.z==2.5f,"X translation leaks");
+    activate("Reset transform");
+    startDrag(-71,39,ImGuizmo::MT_MOVE_Z);
+    point(-97,54); left(false);
+    Require(std::abs(scene.modelPosition.z-2.5f)>.02f && scene.modelPosition.y==0 &&
+            scene.modelPosition.x==0,"Z translation leaks");
+    activate("Reset transform");
+    clickItem(vp->InnerRect.Min.x+299,vp->InnerRect.Min.y+40);
+    startDrag(0,95,ImGuizmo::MT_ROTATE_Y);
+    point(50,85); paint(); left(false);
+    Require(std::abs(scene.modelRotation.y)>3 && scene.modelPosition==Scene::BuiltinStart,"Y rotation drag");
+    point(230,112); paint(); capture("tools-turned.rgba");
+    activate("Reset transform");
+    startDrag(-98,-36,ImGuizmo::MT_ROTATE_X);
+    point(-84,-72); left(false);
+    Require(std::abs(scene.modelRotation.x)>3 && scene.modelPosition.y==0,"X rotation drag");
+    activate("Reset transform");
+    startDrag(102,-36,ImGuizmo::MT_ROTATE_Z);
+    point(85,-76); left(false);
+    Require(std::abs(scene.modelRotation.z)>3 && scene.modelPosition.y==0,"Z rotation drag");
+    tap(ImGuiKey_R); focusVase();
+    startDrag(0,-64,ImGuizmo::MT_SCALE_Y);
+    point(0,-81); paint();
+    Require(scene.modelScale>1.08f && scene.modelPosition.y==0,"uniform via Y");
+    point(-481,0); left(false);
+    Require(!restarted.EditingTransform(),"release outside viewport");
+    activate("Reset transform"); focusVase();
+    keys.AddMouseButtonEvent(1,true); paint();
+    Require(input.Flying(),"fly with gizmo");
+    tap(ImGuiKey_W); tap(ImGuiKey_E);
+    keys.AddMouseButtonEvent(1,false); paint(); focusVase();
+    startDrag(0,0,ImGuizmo::MT_SCALE_XYZ);
+    left(false);
+    tap(ImGuiKey_W);
+    startDrag(0,-60,ImGuizmo::MT_MOVE_Y);
+    left(false);
+    clickItem(mid.x+250,mid.y+150);
+    const auto beforeEmpty=scene.modelPosition;
+    point(0,0); left(true);
+    Require(!restarted.EditingTransform(),"empty click deselect");
+    left(false);
+    tap(ImGuiKey_F);
+    Require(camera.Yaw()==-114 && camera.Speed()==beforeModel.Speed() &&
+            scene.modelPosition==beforeEmpty,"focus shortcut");
+    std::cout<<"Gizmo XYZ, plane, rotation, toolbar, deselect and fly isolation passed."<<std::endl;
+    // A model's bounding box is not a pick target. Test empty space in an
+    // upright ring and an unlit point on its actual surface at the same X.
+    scene.model=Model::Load("Assets/Models/Torus.obj");
+    scene.ResetModelTransform();
+    camera.SetOrbit(0,0,5.5f);
+    camera.SetTarget(scene.ModelPose().center);
+    scene.light.SetIntensity(0);
+    Renderer::Pick hole{480,270}, solid{480,205}, invalid{-1,9,true};
+    renderer.Render(scene,camera,960,540,&hole);
+    renderer.Render(scene,camera,960,540,&solid);
+    renderer.Render(scene,camera,960,540,&invalid);
+    Require(!hole.model && solid.model && !invalid.model,"pick unlit ring or hole");
+    scene.light.SetIntensity(6);
+    point(250,120); paint();
+    clickItem(mid.x,mid.y-69);
+    point(0,-55);
+    Require(ImGuizmo::GetHoveredHandleType()==ImGuizmo::MT_MOVE_Y,"off-center ring click");
+    clickItem(mid.x+260,mid.y+15);
+    clickItem(mid.x,mid.y);
+    point(0,0); left(true);
+    Require(!restarted.EditingTransform(),"gap selected as solid");
+    left(false);
+    tap(ImGuiKey_E);
+    scene.model.reset(); paint();
+    Require(!restarted.EditingTransform() && glGetError()==GL_NO_ERROR,"clear gizmo");
+    std::cout<<"Gizmo click-through and unlit picking passed."<<std::endl;
+    std::cout << "Native 150% pixel comparison passed." << std::endl;
+    std::cout << "Docking checks passed." << std::endl;
+}
+} // namespace
+
+int main(int argc, char** argv)
+{
+    glutInit(&argc, argv);
+    glutInitWindowSize(1280, 820);
+    glutInitDisplayMode(GLUT_DOUBLE | GLUT_RGBA | GLUT_DEPTH);
+    const int window = glutCreateWindow("LTC frame check");
+    glutHideWindow();
+    int result = 0;
+    try {
+        const HWND hwnd = WindowFromDC(wglGetCurrentDC());
+        std::cout << "Window DPI -> " << GetDpiForWindow(hwnd) << std::endl;
+        Require(AreDpiAwarenessContextsEqual(GetWindowDpiAwarenessContext(hwnd),
+                 DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2), "missing PerMonitorV2 manifest");
+        Require(glewInit() == GLEW_OK, "GLEW");
+        glGetError(); // Discard any context initialization error.
+        std::cout << glGetString(GL_RENDERER) << std::endl;
+        CheckControls();
+        CheckFlight();
+        CheckNavigation();
+        CheckCommands();
+        CheckReader();
+        CheckLtc();
+        CheckFrames();
+        CheckSweepFrames();
+        CheckFloors();
+        CheckModel();
+        CheckPostProcessing();
+        CheckPanel();
+        std::cout << "Controls and frame checks passed." << std::endl;
+    } catch (const std::exception& error) {
+        std::cerr << error.what() << std::endl;
+        result = 1;
+    }
+    glutDestroyWindow(window);
+    return result;
+}

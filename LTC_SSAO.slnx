@@ -1,0 +1,7 @@
+<Solution>
+  <Configurations>
+    <Platform Name="x64" />
+    <Platform Name="x86" />
+  </Configurations>
+  <Project Path="LTC_SSAO.vcxproj" Id="3693cfef-703f-48b2-bad3-1eabe413da59" />
+</Solution>
