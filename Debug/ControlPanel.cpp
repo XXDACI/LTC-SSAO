@@ -15,6 +15,7 @@
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <limits>
 #include <Windows.h>
 #include <commdlg.h>
 
@@ -542,14 +543,19 @@ void ControlPanel::ModelControls(Scene& scene, Camera& camera)
         const float stretch=ImGui::GetContentRegionAvail().x-2*stepWidth-resetWidth
                             -3*ImGui::GetStyle().ItemSpacing.x;
         if (ImGui::Button("-",{stepWidth,0}))
-            scene.modelScale=(std::max)(Scene::MinScale,scene.modelScale-.1f);
+            scene.SetModelScale((std::max)(Scene::MinScale,scene.modelScale-.1f));
         ImGui::SameLine();
         ImGui::SetNextItemWidth((std::max)(Ui(52),stretch));
-        ImGui::SliderFloat("##scale",&scene.modelScale,Scene::MinScale,Scene::MaxScale,
-                           "%.2fx",ImGuiSliderFlags_AlwaysClamp);
+        // A slider needs a fixed range. Drag in proportion to the current size.
+        float scale=scene.modelScale;
+        if (ImGui::DragFloat("##scale",&scale,(std::max)(.01f,scale*.01f),Scene::MinScale,
+                             (std::numeric_limits<float>::max)(),scale<1e6f ? "%.2fx" : "%.3ex",
+                             ImGuiSliderFlags_AlwaysClamp))
+            scene.SetModelScale(scale);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Drag to adjust. Ctrl + click to type. No upper limit.");
         ImGui::SameLine();
         if (ImGui::Button("+",{stepWidth,0}))
-            scene.modelScale=(std::min)(Scene::MaxScale,scene.modelScale+.1f);
+            scene.SetModelScale(scene.modelScale+.1f);
         ImGui::SameLine();
         if (ImGui::Button("1x",{resetWidth,0})) scene.modelScale=1.f;
         if (ImGui::Button("Ground")) scene.modelPosition.y=0.f;

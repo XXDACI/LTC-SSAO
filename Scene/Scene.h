@@ -2,6 +2,7 @@
 #include "AreaLight.h"
 #include "Material.h"
 #include "Model/Model.h"
+#include <cmath>
 #include <memory>
 
 
@@ -21,7 +22,7 @@ struct Scene {
     std::shared_ptr<const Model> model;
     inline static const cy::Vec3f ModelStart{0.f,0.f,2.f};
     inline static const cy::Vec3f BuiltinStart{0.f,0.f,2.5f};
-    static constexpr float MinScale=.1f, MaxScale=4.f, MaxPosition=50.f;
+    static constexpr float MinScale=.1f, MaxPosition=50.f;
     cy::Vec3f modelPosition = ModelStart;
     cy::Vec3f modelRotation{0.f}; // XYZ Euler angles in degrees
     float modelScale=1.f;
@@ -29,6 +30,13 @@ struct Scene {
     cy::Vec3f modelTint{.76f,.78f,.80f};
     float modelRoughness=.32f;
 
+    // Scale has no preset maximum. Squared lengths must stay finite because
+    // the transform matrices and the gizmo depend on them.
+    bool SetModelScale(float value) {
+        if (!(value>=MinScale) || !std::isfinite(value*value)) return false;
+        modelScale = value;
+        return true;
+    }
     void ResetModelTransform() {
         modelPosition = model && model->Builtin() ? BuiltinStart : ModelStart;
         modelRotation = cy::Vec3f(0.f);

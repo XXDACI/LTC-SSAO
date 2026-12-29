@@ -28,7 +28,7 @@ constexpr Command commands[] = {
     {"save", "<name>", 1}, {"load", "<name>", 1},
     {"model.load", "<file.obj|file.fbx>", 1}, {"model.reload"}, {"model.demo"}, {"model.info"}, {"model.clear"},
     {"model.position","[x y z]",3}, {"model.rotation","[x y z]",3},
-    {"model.scale","[0.1..4]",1}, {"model.transform.reset"}, {"model.material.reset"},
+    {"model.scale","[0.1 or more]",1}, {"model.transform.reset"}, {"model.material.reset"},
     {"model.view"}, {"model.color", "[r g b]", 3}, {"model.roughness", "[0.02..1]", 1},
     {"post.info"}, {"post.reset"}, {"post.exposure", "[-5..5]", 1},
     {"post.tone", "[reinhard|aces|linear]", 1}, {"post.dither", "[on|off]", 1},
@@ -386,15 +386,25 @@ std::string CommandParser::Execute(const std::string& line, Camera& camera, Scen
                 // vertical margin at narrow FOVs without changing the user's lens.
                 const float halfFov = camera.Fov() * (3.14159265f / 360.f);
                 const float distance = scene.modelScale * (std::max)(5.5f, 2.f / std::sin(halfFov));
-                camera.SetOrbit(-114,17,distance);
-                camera.SetTarget(scene.ModelPose().center);
+                auto view=camera;
+                view.SetOrbit(-114,17,distance);
+                const auto center=scene.ModelPose().center;
+                view.SetTarget(center);
+                // Far from the origin, float rounding swallows the eye offset and
+                // the view direction collapses. Keep the current camera instead.
+                if (!(std::abs((view.Position()-center).Length()-view.Radius())<.01f*view.Radius()))
+                    throw std::runtime_error("The model is too large to focus. Reduce its scale.");
+                camera=view;
             }
             if (!scene.model) return "[MODEL] Empty. Try model.demo or model.load <file.obj|file.fbx>.";
             if (name=="model.reload") scene.model=Model::Load(scene.model->Path());
             if (name=="model.transform.reset") scene.ResetModelTransform();
             if (name=="model.material.reset") scene.ResetModelMaterial();
             if (name=="model.scale" && !args.empty())
-                scene.modelScale=Number(args[0],Scene::MinScale,Scene::MaxScale);
+                if (!scene.SetModelScale(Number(args[0],std::numeric_limits<float>::lowest(),
+                                                (std::numeric_limits<float>::max)())))
+                    throw std::invalid_argument(std::format(
+                        "Expected a finite scale of at least {}.",Scene::MinScale));
             if (!args.empty() && (name=="model.position" || name=="model.rotation")) {
                 const bool position=name=="model.position";
                 const float limit=position ? Scene::MaxPosition : 180.f;

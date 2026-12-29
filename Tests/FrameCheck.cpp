@@ -528,8 +528,32 @@ void CheckModel()
     }
     Require(std::abs(bottom-.25f)<1e-5f && std::abs(pose.center.x-1.f)<1e-5f &&
             std::abs(pose.center.z-3.f)<1e-5f,"transformed floor clearance");
-    for (auto bad: {"model.rotation 0 181 0","model.scale 0","model.scale nan","model.position 2 3 99"})
+    for (auto bad: {"model.rotation 0 181 0","model.scale 0","model.scale -5","model.scale nan",
+                    "model.scale inf","model.scale 1e30","model.scale 1e99","model.position 2 3 99"})
         Require(parser.Execute(bad,camera,scene).starts_with("[ERROR]"),"invalid model transform");
+    Require(scene.modelScale==1.5f,"rejected scale changed the model");
+    // No product maximum. Check the numerical behavior well past the old 4x limit.
+    for (float value : {5.f,10.f,20.f,50.f,100.f,500.f,1000.f,1e4f,1e6f,1e9f,1e15f}) {
+        camera=Camera{};
+        run("model.scale "+std::to_string(value));
+        Require(scene.modelScale==value,"unlimited scale");
+        const auto pose=scene.ModelPose();
+        float low=(std::numeric_limits<float>::max)();
+        for (const auto& v:geometry.vertices)
+            low=(std::min)(low,(pose.rotation*(v.position*value)+pose.translation).y);
+        Require(std::abs(low-.25f)<=(std::max)(1e-5f,value*1e-6f),"scaled ground clearance");
+        shot();
+        const auto before=camera.Position();
+        const auto focus=parser.Execute("model.view",camera,scene);
+        const bool ok=!focus.starts_with("[ERROR]");
+        Require(ok || camera.Position()==before,"failed focus moved camera");
+        Require(ok==(value<2e6f),"focus precision limit");
+        shot();
+        std::cout<<"scale "<<value<<" ground error "<<low-.25f<<" focus "<<ok
+                 <<" radius "<<camera.Radius()<<" wanted "<<value*5.5f<<std::endl;
+    }
+    camera=focused;
+    run("model.scale 1.5");
     const auto transformed=shot();
     run("model.color 1 0 0");
     run("model.roughness 0.82");
@@ -1596,6 +1620,36 @@ void CheckPanel()
     Require(std::abs(scene.modelScale-1.1f)<1e-5f,"scale up button");
     activate("-");
     Require(std::abs(scene.modelScale-1.f)<1e-5f,"scale down button");
+    scene.modelScale=4.f;
+    activate("+");
+    Require(std::abs(scene.modelScale-4.1f)<1e-5f,"scale button beyond 4x");
+    const auto scaleId=ImHashStr("##scale",0,categories->GetID("Model"));
+    auto type=[&](const char* text) {
+        ImGui::ActivateItemByID(scaleId);
+        ImGui::GetCurrentContext()->NavNextActivateFlags=ImGuiActivateFlags_PreferInput;
+        paint(); paint();
+        ImGui::GetIO().AddInputCharactersUTF8(text); paint();
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter,true); paint();
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter,false); paint();
+    };
+    type("250.5");
+    Require(scene.modelScale==250.5f,"typed scale");
+    type("1e99");
+    Require(scene.modelScale==250.5f,"overflowing typed scale");
+    type("0");
+    Require(scene.modelScale==Scene::MinScale,"typed scale minimum");
+    scene.modelScale=4.f;
+    const float scaleX=categories->Pos.x+categories->Size.x*.5f;
+    for (float y=categories->Pos.y+20.f;y<categories->Pos.y+categories->Size.y;y+=8.f) {
+        ImGui::GetIO().AddMousePosEvent(scaleX,y); paint();
+        if (ImGui::GetCurrentContext()->HoveredId!=scaleId) continue;
+        ImGui::GetIO().AddMouseButtonEvent(0,true); paint();
+        ImGui::GetIO().AddMousePosEvent(scaleX+40,y); paint(); paint();
+        ImGui::GetIO().AddMouseButtonEvent(0,false); paint();
+        break;
+    }
+    Require(scene.modelScale>4.5f,"dragged scale beyond 4x");
+    capture("scale-large.rgba");
     scene.modelScale=2.f;
     scene.modelRotation.y=48;
     scene.modelPosition.y=1.2f;
@@ -1658,8 +1712,13 @@ void CheckPanel()
     Require(std::abs(scene.modelScale-1.3f)<.001f,"uniform center scale");
     left(false);
     Require(scene.modelPosition==Scene::BuiltinStart && camera.Position()==still,"scale moved origin");
+    scene.modelScale=4.f;
+    focusVase(); point(0,0); left(true); point(30,0); paint();
+    Require(scene.modelScale>5.f,"gizmo scale beyond 4x");
+    left(false);
     activate("1x");
     Require(scene.modelScale==1,"panel updates scale");
+    focusVase();
     tap(ImGuiKey_Space); point(0,-60);
     Require(ImGuizmo::GetHoveredHandleType()==ImGuizmo::MT_MOVE_Y,"space cycles to move");
     left(true); point(0,-88); left(false);

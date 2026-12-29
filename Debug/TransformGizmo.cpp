@@ -117,7 +117,7 @@ bool TransformGizmo::Manipulate(Scene& scene, const Camera& camera, ImVec2 origi
             const int axis = handle==G::MT_SCALE_Y ? 1 : handle==G::MT_SCALE_Z ? 2 : 0;
             const float factor = matrix.GetSubMatrix3().Column(axis).Length();
             if (std::isfinite(factor))
-                scene.modelScale = std::clamp(factor,Scene::MinScale,Scene::MaxScale);
+                scene.SetModelScale((std::max)(factor,Scene::MinScale));
         }
     }
     return consumed;
