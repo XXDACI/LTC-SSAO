@@ -29,7 +29,7 @@ Renderer::LightView Renderer::ViewFrom(const cy::Vec3f& eye, const cy::Vec3f& fa
 
 bool Renderer::Initialize()
 {
-    if (!program_.BuildFiles("Shaders/LTC/area.vert", "Shaders/LTC/area.frag"))
+    if (!program_.BuildFilesEx("Shaders/LTC/area.vert", "Shaders/LTC/area.frag"))
         return false;
     if (!ltcMatrix_.LoadLtcDDS("Assets/LTC/ltc_mat.dds", Texture::LtcTable::Matrix) ||
         !ltcSchlick_.LoadLtcDDS("Assets/LTC/ltc_schlick.dds", Texture::LtcTable::Matrix) ||

@@ -113,10 +113,10 @@ void CheckLtc()
           "load reference textures");
     // The old amplitude texture has no Fresnel fit in the second channel.
     for (size_t i=1; i<amp.a.size(); i+=2) check(amp.a[i]==0, "unexpected amplitude packing");
-    std::ifstream f("Shaders/LTC/area.frag");
-    std::string fs((std::istreambuf_iterator<char>(f)), {});
+    std::ifstream f("Shaders/LTC/light.glsl");
+    std::string source((std::istreambuf_iterator<char>(f)), {});
     // Array arguments copy every slot for every pixel, which made each frame several times slower.
-    check(fs.find("inout vec3") == std::string::npos && fs.find("vec3 local[CAP]") == std::string::npos,
+    check(!source.empty() && source.find("inout vec3") == std::string::npos && source.find("vec3 local[CAP]") == std::string::npos,
           "light polygon is copied between functions");
     const char* vs = R"(#version 330 core
         layout(location=0) in vec3 pos;
@@ -124,7 +124,10 @@ void CheckLtc()
         void main() { gl_Position=vec4(pos,1); vWorldPos=vec3(0); vNormal=vec3(0,1,0); }
     )";
     cy::GLSLProgram program;
-    check(program.BuildSources(vs,fs.c_str()), "build LTC probe");
+    cy::GLSLShader vertex, fragment;
+    check(vertex.Compile(vs,GL_VERTEX_SHADER) &&
+          fragment.CompileFileEx("Shaders/LTC/area.frag",GL_FRAGMENT_SHADER) &&
+          program.Build(&vertex,&fragment), "build LTC probe");
     Mesh mesh;
     const cy::Vec3f verts[]={{-1,-1,0},{3,-1,0},{-1,3,0}};
     mesh.Upload(verts,GL_STATIC_DRAW);

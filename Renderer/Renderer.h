@@ -34,7 +34,7 @@ private:
     Texture ltcMatrix_;
     Texture ltcAmplitude_;
     Texture ltcSchlick_;
-    // One camera on the light. The layout matches LightPoint in area.frag.
+    // One camera on the light. The layout matches LightPoint in shadow.glsl.
     struct LightView {
         cy::Matrix4f matrix;
         cy::Vec3f eye;

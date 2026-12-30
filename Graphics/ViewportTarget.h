@@ -13,6 +13,7 @@ public:
     bool Resize(int width, int height);
     void Bind() const { glBindFramebuffer(GL_FRAMEBUFFER, framebuffer_); }
     GLuint Color() const { return color_; }
+    GLuint Depth() const { return depth_; } // A texture, so later passes can read it.
 
 private:
     void Release();

@@ -73,6 +73,10 @@
     <None Include="Shaders\Post\display.frag"><Filter>Shaders</Filter></None>
     <None Include="Shaders\LTC\area.frag"><Filter>Shaders\LTC</Filter></None>
     <None Include="Shaders\LTC\area.vert"><Filter>Shaders\LTC</Filter></None>
+    <None Include="Shaders\LTC\surface.glsl"><Filter>Shaders\LTC</Filter></None>
+    <None Include="Shaders\LTC\material.glsl"><Filter>Shaders\LTC</Filter></None>
+    <None Include="Shaders\LTC\shadow.glsl"><Filter>Shaders\LTC</Filter></None>
+    <None Include="Shaders\LTC\light.glsl"><Filter>Shaders\LTC</Filter></None>
     <None Include="Shaders\Shadow\depth.vert"><Filter>Shaders</Filter></None>
     <None Include="Shaders\Shadow\depth.frag"><Filter>Shaders</Filter></None>
     <None Include="Tests\FrameCheck.cpp"><Filter>Tests</Filter></None>

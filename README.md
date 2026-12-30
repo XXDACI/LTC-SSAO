@@ -53,11 +53,11 @@ shadow.reset
 
 LTC12 预设保存点数、开关和 Bias。读取 LTC11 时点数保持当前值，读取 LTC1 至 LTC10 时影子设置全部保持当前值。
 
-**实现**。AreaLight::SurfacePoints 把点均匀撒在灯的真实形状里。Renderer::DrawShadowMaps 从每个点画一张 32 位深度图，存进 Graphics/ShadowMaps 的一个 Texture Array，视野按模型包围球收紧。1 个点用 2048²，更多点用 1024²。灯、模型和点数都没变时不重画，只转镜头不会增加这部分开销。Shaders/LTC/area.frag 里的 Visibility 判断一个点看不看得见，PatchVisibility 让每个点代表灯上的一小块（AreaLight::Patch）：先查 8 个位置找挡光物的远近，算出软边该多宽，再在这个宽度里做 16 次 PCF 取平均。SoftShadow 按每个点对漫反射和镜面反射的贡献加权，得到两个比例，再乘 LTC 的结果。模型表面用与光照相同的平滑法线判断影子，否则明暗交界处会按平三角形出现一格一格的黑块（Shadow Terminator）。[修之前与之后](Docs/Phase19/smooth.png)影子不可能到达的像素直接跳过。
+**实现**。AreaLight::SurfacePoints 把点均匀撒在灯的真实形状里。Renderer::DrawShadowMaps 从每个点画一张 32 位深度图，存进 Graphics/ShadowMaps 的一个 Texture Array，视野按模型包围球收紧。1 个点用 2048²，更多点用 1024²。灯、模型和点数都没变时不重画，只转镜头不会增加这部分开销。Shaders/LTC/shadow.glsl 里的 Visibility 判断一个点看不看得见，PatchVisibility 让每个点代表灯上的一小块（AreaLight::Patch）：先查 8 个位置找挡光物的远近，算出软边该多宽，再在这个宽度里做 16 次 PCF 取平均。SoftShadow 按每个点对漫反射和镜面反射的贡献加权，得到两个比例，再乘 LTC 的结果。模型表面用与光照相同的平滑法线判断影子，否则明暗交界处会按平三角形出现一格一格的黑块（Shadow Terminator）。[修之前与之后](Docs/Phase19/smooth.png)影子不可能到达的像素直接跳过。
 
 **边界**。灯很大、物体很粗时，影子最黑的部分比真实的小一点。8 个点以下时影子中间和模型身上仍看得见边。灯钻进模型包围球以后，深度图只看灯朝向的 152 度，其余方向的遮挡会漏掉。镜面反射的加权是近似，光滑地板上会用比真实更宽的反射范围来避免格子状的影子。
 
-**耗时**。测试程序在 RTX 5090 笔记本显卡、1920×1080 下量的 GPU 时间，三轮的中位数。以前 LTC 的多边形数组（35 格）在函数之间按值传递，每个像素都要复制好几遍，方形灯只用其中 4 格也一样。现在 `Shaders/LTC/area.frag` 用一个全局数组就地裁剪，画面逐字节相同。帧数由毫秒换算，只含场景渲染，不含界面和显示等待。
+**耗时**。测试程序在 RTX 5090 笔记本显卡、1920×1080 下量的 GPU 时间，三轮的中位数。以前 LTC 的多边形数组（35 格）在函数之间按值传递，每个像素都要复制好几遍，方形灯只用其中 4 格也一样。现在 `Shaders/LTC/light.glsl` 用一个全局数组就地裁剪，画面逐字节相同。帧数由毫秒换算，只含场景渲染，不含界面和显示等待。
 
 | 画面 | 以前 16 点 | 现在 16 点 | 以前 32 点 | 现在 32 点 | 32 点帧数 |
 |---|---|---|---|---|---|
@@ -307,7 +307,7 @@ material.reset
 ![三窗编辑器实测画面](Docs/Docking.png)
 
 - **Control Panel** 默认在左侧。拖动滑块，或按住 Ctrl 单击数值精确输入。点击颜色样本打开取色器。Presets 中填入名称后点 Save，选择已有名称后点 Load。
-- **Viewport** 默认在右上，画面直接从菜单下方开始。单独占用停靠区时隐藏标签栏，和其他面板合并时显示标签，方便切换。在渲染画面内按住鼠标右键进入自由相机模式，左键保留给编辑器。来自 `Graphics/ViewportTarget.cpp` 的 RGBA8 颜色纹理和 24 位深度缓冲会随视口内容区调整大小。
+- **Viewport** 默认在右上，画面直接从菜单下方开始。单独占用停靠区时隐藏标签栏，和其他面板合并时显示标签，方便切换。在渲染画面内按住鼠标右键进入自由相机模式，左键保留给编辑器。来自 `Graphics/ViewportTarget.cpp` 的 RGBA8 颜色纹理和 24 位深度纹理会随视口内容区调整大小。
 - **Debug Log** 默认在右下。可查看编辑器提示、预设反馈和命令结果。Clear 只清空日志。底部输入框支持回车和 Run。
 - 拖动标签可以在主窗口内浮动、合并或重新停靠，拖动分隔线可改尺寸。布局自动存到工作目录的 `ltc-layout.ini`，与灯光和相机预设分开保存。
 - 控制面板的栏目可以换顺序。按住彩色标题上下拖，蓝线标出会放到哪里，松开就放下，拖动时按 Esc 取消。单击标题仍是展开或收起。Floor Material 里的 Surface relief、Texture maps 和 Model 里的 Transform、Material 也能拖，只在自己那一栏里换位置。[拖动中和换过以后](Docs/Phase19/order.png)
@@ -386,7 +386,8 @@ LTC4 保存灯色、周期位置和静态材质颜色，加载后暂停。LTC1 �
 - `Scene/AreaLight.cpp` 维护灯板几何与运动。方向键调整宽高，Page Up / Page Down 调整强度。
 - `Scene/Material.cpp` 维护地板材质。方括号调粗糙度。已移除数字键 1、2 的自动变色功能。Ctrl + Shift + R 复位，Esc 在拖动时取消操作，空闲时退出。
 - `Renderer/Renderer.cpp` 需要时先画灯面各点的深度图，再绑定 LUT 和 uniform，绘制地板、模型与灯板。`Shaders/Shadow/` 是深度图用的着色器。`Graphics/` 负责 VAO、VBO、DDS 纹理和深度图数组的生命周期。
-- `Shaders/LTC/area.frag` 在一个全局数组里按需裁剪几何地板、局部法线和变换余弦半球，再沿边积分，最后乘 `SoftShadow` 给出的可见比例。AreaLight 提供共用轮廓，星形显示用十个三角形，光照用五个凸四边形。`Debug/DebugOverlay.cpp` 只用于旧画面回归测试。
+- `Shaders/LTC/area.frag` 用 `#include` 拼起四个文件，cyGL 读取时展开：`surface.glsl` 规定一个可见点有哪些材质数据，`material.glsl` 查贴图填好它，`shadow.glsl` 算影子，`light.glsl` 的 `Shade` 算光。查材质和算光分开，后面的延迟渲染可以共用同一份光照代码。
+- `Shaders/LTC/light.glsl` 在一个全局数组里按需裁剪几何地板、局部法线和变换余弦半球，再沿边积分，最后乘 `SoftShadow` 给出的可见比例。AreaLight 提供共用轮廓，星形显示用十个三角形，光照用五个凸四边形。`Debug/DebugOverlay.cpp` 只用于旧画面回归测试。
 
 ## 验证
 
