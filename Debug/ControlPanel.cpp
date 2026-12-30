@@ -106,7 +106,6 @@ void ModelAxes(const char* label, cy::Vec3f& value, float speed, float limit, bo
 
 void CameraControls(Camera& camera, bool& showTiming)
 {
-    if (!SectionHeader("1.  Camera", IM_COL32(34, 78, 131, 255))) return;
     auto position = camera.Position();
     if (ImGui::DragFloat3("Position", &position.x, 0.05f, -100000, 100000, "%.2f", ImGuiSliderFlags_AlwaysClamp))
         camera.SetPosition(position);
@@ -142,7 +141,6 @@ void CameraControls(Camera& camera, bool& showTiming)
 
 void LightControls(AreaLight& light, bool shadows)
 {
-    if (!SectionHeader("2.  Area Light", IM_COL32(120, 72, 16, 255))) return;
     using Shape=AreaLight::Shape;
     int shape=int(light.shape);
     if (ImGui::Combo("Shape",&shape,AreaLight::Names,int(std::size(AreaLight::Names))))
@@ -204,12 +202,11 @@ void LightControls(AreaLight& light, bool shadows)
 // Both groups decide where the scene gets darker. SSAO joins below the shadows later.
 void ShadowControls(ShadowSettings& shadow)
 {
-    if (!SectionHeader("3.  Shadows & AO", IM_COL32(78, 86, 100, 255))) return;
     ImGui::PushID("Shadows");
     ImGui::SeparatorText("Shadows");
     ImGui::Checkbox("Enable shadows", &shadow.enabled);
     if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("One depth map from the center of the light. Hard edges.");
+        ImGui::SetTooltip("Depth maps from the light. Shadow points in Area Light sets how many.");
     ImGui::BeginDisabled(!shadow.enabled);
     Slider("Bias", shadow.bias, 0, ShadowSettings::MaxBias);
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
@@ -235,9 +232,62 @@ std::filesystem::path PickFile(const wchar_t* title, const wchar_t* filter)
     return {};
 }
 
-std::string MaterialControls(Material& floor)
+void ReliefControls(Material& floor)
 {
-    if (!SectionHeader("4.  Floor Material", IM_COL32(20, 88, 78, 255))) return {};
+    ImGui::Checkbox("Normal",&floor.maps[Material::Normal].enabled);
+    ImGui::SameLine();
+    ImGui::Checkbox("POM",&floor.pom);
+    ImGui::SameLine();
+    ImGui::Checkbox("Flip Y",&floor.flipGreen);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Enable for DirectX normal maps.");
+    Slider("Strength",floor.normalStrength,0,4);
+    ImGui::SliderFloat("Depth",&floor.heightScale,0,.15f,"%.3f",ImGuiSliderFlags_AlwaysClamp);
+    const auto& height = floor.maps[Material::Height];
+    if (floor.pom && !(height.image && height.enabled)) ImGui::TextDisabled("POM needs an active Height map.");
+    ImGui::DragFloat2("Tiling",&floor.tiling.x,.02f,.1f,32,"%.2f",ImGuiSliderFlags_AlwaysClamp);
+    ImGui::DragFloat2("UV offset",&floor.offset.x,.005f,-10,10,"%.3f",ImGuiSliderFlags_AlwaysClamp);
+}
+
+void MapControls(Material& floor, std::string& status)
+{
+    const auto& baseMap = floor.maps[Material::Base];
+    ImGui::BeginDisabled(!baseMap.image || !baseMap.enabled);
+    Slider("Albedo gain",floor.albedoGain,1,6);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Lighten the base texture in linear space. 1 keeps the original map.");
+    ImGui::EndDisabled();
+    ImGui::PushTextWrapPos(0.0f);
+    ImGui::TextDisabled("Brightens the base map. 1 = original.");
+    ImGui::PopTextWrapPos();
+    for (int i=0; i<Material::Count; ++i) {
+        auto& slot = floor.maps[i];
+        ImGui::PushID(i);
+        ImGui::Checkbox(Material::Labels[i],&slot.enabled);
+        if (ImGui::IsItemHovered()) {
+            auto path = slot.path.u8string();
+            ImGui::SetTooltip("%s",path.empty() ? "No image" : reinterpret_cast<const char*>(path.c_str()));
+        }
+        ImGui::SameLine(Ui(125));
+        if (ImGui::Button(slot.image ? "Replace" : "Load",{Ui(72),0})) {
+            try {
+                auto path=PickFile(L"Choose a floor texture",
+                    L"Images (PNG, JPEG, BMP, TIFF)\0*.png;*.jpg;*.jpeg;*.bmp;*.tif;*.tiff\0");
+                if (!path.empty()) {
+                    floor.Import(i,path);
+                    status=std::string("[IMPORTED] ")+Material::Keys[i];
+                }
+            } catch (const std::exception& e) { status=std::string("[ERROR] ")+e.what(); }
+        }
+        ImGui::SameLine();
+        ImGui::BeginDisabled(slot.path.empty());
+        if (ImGui::Button("Clear")) floor.Clear(i);
+        ImGui::EndDisabled();
+        ImGui::PopID();
+    }
+}
+
+std::string MaterialControls(Material& floor, PanelOrder& order)
+{
     std::string status;
     const char* label = "Custom";
     for (const auto& p : Material::Presets()) if (floor.preset==p.key) label = p.label;
@@ -281,54 +331,14 @@ std::string MaterialControls(Material& floor)
         ImGui::EndDisabled();
         ImGui::SliderFloat("Ambient",&floor.ambient,0,1,"%.3f",ImGuiSliderFlags_AlwaysClamp);
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Diffuse ambient fill. AO affects only this term.");
-        ImGui::SeparatorText("Surface relief");
-        ImGui::Checkbox("Normal",&floor.maps[Material::Normal].enabled);
-        ImGui::SameLine();
-        ImGui::Checkbox("POM",&floor.pom);
-        ImGui::SameLine();
-        ImGui::Checkbox("Flip Y",&floor.flipGreen);
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Enable for DirectX normal maps.");
-        Slider("Strength",floor.normalStrength,0,4);
-        ImGui::SliderFloat("Depth",&floor.heightScale,0,.15f,"%.3f",ImGuiSliderFlags_AlwaysClamp);
-        const auto& height = floor.maps[Material::Height];
-        if (floor.pom && !(height.image && height.enabled)) ImGui::TextDisabled("POM needs an active Height map.");
-        ImGui::DragFloat2("Tiling",&floor.tiling.x,.02f,.1f,32,"%.2f",ImGuiSliderFlags_AlwaysClamp);
-        ImGui::DragFloat2("UV offset",&floor.offset.x,.005f,-10,10,"%.3f",ImGuiSliderFlags_AlwaysClamp);
-        ImGui::SeparatorText("Texture maps");
-        const auto& baseMap = floor.maps[Material::Base];
-        ImGui::BeginDisabled(!baseMap.image || !baseMap.enabled);
-        Slider("Albedo gain",floor.albedoGain,1,6);
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("Lighten the base texture in linear space. 1 keeps the original map.");
-        ImGui::EndDisabled();
-        ImGui::PushTextWrapPos(0.0f);
-        ImGui::TextDisabled("Brightens the base map. 1 = original.");
-        ImGui::PopTextWrapPos();
-        for (int i=0; i<Material::Count; ++i) {
-            auto& slot = floor.maps[i];
-            ImGui::PushID(i);
-            ImGui::Checkbox(Material::Labels[i],&slot.enabled);
-            if (ImGui::IsItemHovered()) {
-                auto path = slot.path.u8string();
-                ImGui::SetTooltip("%s",path.empty() ? "No image" : reinterpret_cast<const char*>(path.c_str()));
-            }
-            ImGui::SameLine(Ui(125));
-            if (ImGui::Button(slot.image ? "Replace" : "Load",{Ui(72),0})) {
-                try {
-                    auto path=PickFile(L"Choose a floor texture",
-                        L"Images (PNG, JPEG, BMP, TIFF)\0*.png;*.jpg;*.jpeg;*.bmp;*.tif;*.tiff\0");
-                    if (!path.empty()) {
-                        floor.Import(i,path);
-                        status=std::string("[IMPORTED] ")+Material::Keys[i];
-                    }
-                } catch (const std::exception& e) { status=std::string("[ERROR] ")+e.what(); }
-            }
-            ImGui::SameLine();
-            ImGui::BeginDisabled(slot.path.empty());
-            if (ImGui::Button("Clear")) floor.Clear(i);
-            ImGui::EndDisabled();
-            ImGui::PopID();
+        for (int i=0; i<int(order[PanelOrder::Floor].size()); ++i) {
+            const auto name = order[PanelOrder::Floor][i];
+            ImGui::SeparatorText(name.c_str());
+            order.Title(PanelOrder::Floor, i);
+            if (name == "Surface relief") ReliefControls(floor);
+            else MapControls(floor, status);
         }
+        order.End(PanelOrder::Floor);
         if (ImGui::Button("Clear all maps"))
             for (int i=0;i<Material::Count;++i) floor.Clear(i);
         ImGui::SameLine();
@@ -336,12 +346,29 @@ std::string MaterialControls(Material& floor)
     if (ImGui::Button("Reset material")) floor.ResetParameters();
     return status;
 }
+
+void PostControls(PostSettings& post)
+{
+    ImGui::TextDisabled("HDR 16F  >  SDR 8-bit");
+    ImGui::SliderFloat("Exposure", &post.exposure, PostSettings::MinEV, PostSettings::MaxEV,
+                       "%+.2f EV", ImGuiSliderFlags_AlwaysClamp);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("+1 EV doubles brightness before tone mapping.");
+    int tone = int(post.tone);
+    if (ImGui::Combo("Tone map", &tone, "Reinhard\0ACES fit\0Linear (clip)\0"))
+        post.tone = PostSettings::Tone(tone);
+    ImGui::Checkbox("Dithering", &post.dithering);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Smooth dark floor gradients with a static 8-bit pattern.");
+    ImGui::SameLine();
+    if (ImGui::Button("Reset post")) post = {};
+}
 } // namespace
 
 bool ControlPanel::Initialize(const char* layout)
 {
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
+    order_.Attach();
     auto& io = ImGui::GetIO();
     io.IniFilename = layout;
     io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
@@ -423,7 +450,6 @@ void ControlPanel::RefreshPresets()
 
 void ControlPanel::Presets(Scene& scene, Camera& camera)
 {
-    if (!SectionHeader("7.  Presets", IM_COL32(75, 85, 37, 255))) return;
     if (ImGui::BeginCombo("Saved", "Choose a preset")) {
         if (ImGui::IsWindowAppearing()) RefreshPresets();
         if (presets_.empty()) ImGui::TextDisabled("No saved presets");
@@ -478,6 +504,7 @@ void ControlPanel::Layout(Scene& scene, Camera& camera)
                 glutFullScreenToggle();
             ImGui::MenuItem("Frame time", nullptr, &showTiming_);
             if (ImGui::MenuItem("Reset layout", "F2")) ResetLayout();
+            if (ImGui::MenuItem("Reset panel order")) order_.Reset();
             ImGui::MenuItem("Dithering", nullptr, &scene.post.dithering);
             ImGui::EndMenu();
         }
@@ -514,7 +541,6 @@ void ControlPanel::Layout(Scene& scene, Camera& camera)
 
 void ControlPanel::ModelControls(Scene& scene, Camera& camera)
 {
-    if (!SectionHeader("5.  Model", IM_COL32(85, 61, 132, 255))) return;
     ImGui::PushID("Model");
     const auto* preset = scene.model ? scene.model->Builtin() : nullptr;
     const bool custom = scene.model && !preset;
@@ -558,42 +584,89 @@ void ControlPanel::ModelControls(Scene& scene, Camera& camera)
         if (ImGui::Button("Clear",{w,0})) run("model.clear");
     }
     if (scene.model) {
-        ImGui::SeparatorText("Transform");
-        ModelAxes("Position",scene.modelPosition,.02f,Scene::MaxPosition,false);
-        ModelAxes("Rotation (degrees)",scene.modelRotation,.5f,180.f,true);
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted("Scale");
-        ImGui::SameLine();
-        const float stepWidth=Ui(28), resetWidth=Ui(36);
-        const float stretch=ImGui::GetContentRegionAvail().x-2*stepWidth-resetWidth
-                            -3*ImGui::GetStyle().ItemSpacing.x;
-        if (ImGui::Button("-",{stepWidth,0}))
-            scene.SetModelScale((std::max)(Scene::MinScale,scene.modelScale-.1f));
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth((std::max)(Ui(52),stretch));
-        // A slider needs a fixed range. Drag in proportion to the current size.
-        float scale=scene.modelScale;
-        if (ImGui::DragFloat("##scale",&scale,(std::max)(.01f,scale*.01f),Scene::MinScale,
-                             (std::numeric_limits<float>::max)(),scale<1e6f ? "%.2fx" : "%.3ex",
-                             ImGuiSliderFlags_AlwaysClamp))
-            scene.SetModelScale(scale);
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Drag to adjust. Ctrl + click to type. No upper limit.");
-        ImGui::SameLine();
-        if (ImGui::Button("+",{stepWidth,0}))
-            scene.SetModelScale(scene.modelScale+.1f);
-        ImGui::SameLine();
-        if (ImGui::Button("1x",{resetWidth,0})) scene.modelScale=1.f;
-        if (ImGui::Button("Ground")) scene.modelPosition.y=0.f;
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Place the lowest point on the floor.");
-        ImGui::SameLine();
-        if (ImGui::Button("Reset transform")) run("model.transform.reset");
-
-        ImGui::SeparatorText("Material");
-        ImGui::ColorEdit3("Base color", &scene.modelTint.x, ImGuiColorEditFlags_NoOptions);
-        Slider("Roughness",scene.modelRoughness,Material::MinRoughness,1.f);
-        if (ImGui::Button("Reset material")) run("model.material.reset");
+        const auto transform=[&] {
+            ModelAxes("Position",scene.modelPosition,.02f,Scene::MaxPosition,false);
+            ModelAxes("Rotation (degrees)",scene.modelRotation,.5f,180.f,true);
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted("Scale");
+            ImGui::SameLine();
+            const float stepWidth=Ui(28), resetWidth=Ui(36);
+            const float stretch=ImGui::GetContentRegionAvail().x-2*stepWidth-resetWidth
+                                -3*ImGui::GetStyle().ItemSpacing.x;
+            if (ImGui::Button("-",{stepWidth,0}))
+                scene.SetModelScale((std::max)(Scene::MinScale,scene.modelScale-.1f));
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth((std::max)(Ui(52),stretch));
+            // A slider needs a fixed range. Drag in proportion to the current size.
+            float scale=scene.modelScale;
+            if (ImGui::DragFloat("##scale",&scale,(std::max)(.01f,scale*.01f),Scene::MinScale,
+                                 (std::numeric_limits<float>::max)(),scale<1e6f ? "%.2fx" : "%.3ex",
+                                 ImGuiSliderFlags_AlwaysClamp))
+                scene.SetModelScale(scale);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Drag to adjust. Ctrl + click to type. No upper limit.");
+            ImGui::SameLine();
+            if (ImGui::Button("+",{stepWidth,0}))
+                scene.SetModelScale(scene.modelScale+.1f);
+            ImGui::SameLine();
+            if (ImGui::Button("1x",{resetWidth,0})) scene.modelScale=1.f;
+            if (ImGui::Button("Ground")) scene.modelPosition.y=0.f;
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Place the lowest point on the floor.");
+            ImGui::SameLine();
+            if (ImGui::Button("Reset transform")) run("model.transform.reset");
+        };
+        const auto material=[&] {
+            ImGui::ColorEdit3("Base color", &scene.modelTint.x, ImGuiColorEditFlags_NoOptions);
+            Slider("Roughness",scene.modelRoughness,Material::MinRoughness,1.f);
+            if (ImGui::Button("Reset material")) run("model.material.reset");
+        };
+        for (int i=0; i<int(order_[PanelOrder::Model].size()); ++i) {
+            const auto name=order_[PanelOrder::Model][i];
+            ImGui::SeparatorText(name.c_str());
+            order_.Title(PanelOrder::Model,i);
+            if (name=="Transform") transform();
+            else material();
+        }
+        order_.End(PanelOrder::Model);
     }
     ImGui::PopID();
+}
+
+void ControlPanel::Section(const std::string& name, int slot, Scene& scene, Camera& camera)
+{
+    struct Style { const char* name; ImU32 color; };
+    static constexpr Style styles[] = {
+        {"Camera", IM_COL32(34, 78, 131, 255)}, {"Area Light", IM_COL32(120, 72, 16, 255)},
+        {"Shadows & AO", IM_COL32(78, 86, 100, 255)}, {"Floor Material", IM_COL32(20, 88, 78, 255)},
+        {"Model", IM_COL32(85, 61, 132, 255)}, {"Post Processing", IM_COL32(126, 50, 78, 255)},
+        {"Presets", IM_COL32(75, 85, 37, 255)}
+    };
+    // A demo opens its own section and folds the ones that usually sit above it.
+    if (focusFloor_ || focusLight_) {
+        const bool target = name == (focusLight_ ? "Area Light" : "Floor Material");
+        if (target || name == "Floor Material") ImGui::SetNextItemOpen(true);
+        else if (name == "Camera" || name == "Area Light" || (focusFloor_ && name == "Shadows & AO"))
+            ImGui::SetNextItemOpen(false);
+        if (target) {
+            const float y = ImGui::GetCursorPosY();
+            ImGui::SetScrollY(y < ImGui::GetWindowHeight()*.5f ? 0 : y);
+        }
+    }
+    // The number follows the position. The part after ### keeps the identity.
+    const auto label = std::to_string(slot+1)+".  "+name+"###"+name;
+    const auto* style = std::ranges::find(styles, name, [](const Style& s) { return std::string(s.name); });
+    const bool open = SectionHeader(label.c_str(), style->color);
+    order_.Title(PanelOrder::Sections, slot);
+    if (!open) return;
+    if (name == "Camera") CameraControls(camera, showTiming_);
+    else if (name == "Area Light") LightControls(scene.light, scene.shadow.enabled);
+    else if (name == "Shadows & AO") ShadowControls(scene.shadow);
+    else if (name == "Floor Material") {
+        const auto update = MaterialControls(scene.floor, order_);
+        if (!update.empty()) Append(update);
+    }
+    else if (name == "Model") ModelControls(scene, camera);
+    else if (name == "Post Processing") PostControls(scene.post);
+    else Presets(scene, camera);
 }
 
 void ControlPanel::Controls(Scene& scene, Camera& camera)
@@ -610,42 +683,13 @@ void ControlPanel::Controls(Scene& scene, Camera& camera)
         }
         ImGui::Separator();
         ImGui::PushItemWidth((std::max)(Ui(165), ImGui::GetContentRegionAvail().x - Ui(88)));
-        if (focusFloor_ || focusLight_) ImGui::SetNextItemOpen(false);
-        CameraControls(camera, showTiming_);
-        ImGui::Spacing();
-        if (focusFloor_ || focusLight_) ImGui::SetNextItemOpen(focusLight_);
-        LightControls(scene.light,scene.shadow.enabled);
-        ImGui::Spacing();
-        if (focusFloor_) ImGui::SetNextItemOpen(false);
-        ShadowControls(scene.shadow);
-        ImGui::Spacing();
-        if (focusFloor_ || focusLight_) {
-            ImGui::SetNextItemOpen(true);
-            ImGui::SetScrollY(0);
-            focusFloor_ = focusLight_ = false;
+        const auto& sections = order_[PanelOrder::Sections];
+        for (int i=0; i<int(sections.size()); ++i) {
+            if (i) ImGui::Spacing();
+            Section(sections[i], i, scene, camera);
         }
-        const auto update = MaterialControls(scene.floor);
-        if (!update.empty()) Append(update);
-        ImGui::Spacing();
-        ModelControls(scene, camera);
-        ImGui::Spacing();
-        if (SectionHeader("6.  Post Processing", IM_COL32(126, 50, 78, 255))) {
-            auto& post = scene.post;
-            ImGui::TextDisabled("HDR 16F  >  SDR 8-bit");
-            ImGui::SliderFloat("Exposure", &post.exposure, PostSettings::MinEV, PostSettings::MaxEV,
-                               "%+.2f EV", ImGuiSliderFlags_AlwaysClamp);
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("+1 EV doubles brightness before tone mapping.");
-            int tone = int(post.tone);
-            if (ImGui::Combo("Tone map", &tone, "Reinhard\0ACES fit\0Linear (clip)\0"))
-                post.tone = PostSettings::Tone(tone);
-            ImGui::Checkbox("Dithering", &post.dithering);
-            if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("Smooth dark floor gradients with a static 8-bit pattern.");
-            ImGui::SameLine();
-            if (ImGui::Button("Reset post")) post = {};
-        }
-        ImGui::Spacing();
-        Presets(scene, camera);
+        focusFloor_ = focusLight_ = false;
+        order_.End(PanelOrder::Sections);
         ImGui::PopItemWidth();
         ImGui::Spacing();
         ImGui::TextDisabled("Ctrl + click to enter a value");

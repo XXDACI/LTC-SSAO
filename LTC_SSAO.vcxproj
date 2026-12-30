@@ -95,6 +95,8 @@
     <ClInclude Include="Dependencies\ImGuizmo\ImGuizmo.h" />
     <ClCompile Include="Debug\TransformGizmo.cpp" />
     <ClInclude Include="Debug\TransformGizmo.h" />
+    <ClCompile Include="Debug\PanelOrder.cpp" />
+    <ClInclude Include="Debug\PanelOrder.h" />
     <ClCompile Include="Debug\ControlPanel.cpp" />
     <ClInclude Include="Debug\ControlPanel.h" />
     <ClCompile Include="Debug\DebugOverlay.cpp" Condition="'$(FrameCheck)'=='true'" />

@@ -310,6 +310,8 @@ material.reset
 - **Viewport** 默认在右上，画面直接从菜单下方开始。单独占用停靠区时隐藏标签栏，和其他面板合并时显示标签，方便切换。在渲染画面内按住鼠标右键进入自由相机模式，左键保留给编辑器。来自 `Graphics/ViewportTarget.cpp` 的 RGBA8 颜色纹理和 24 位深度缓冲会随视口内容区调整大小。
 - **Debug Log** 默认在右下。可查看编辑器提示、预设反馈和命令结果。Clear 只清空日志。底部输入框支持回车和 Run。
 - 拖动标签可以在主窗口内浮动、合并或重新停靠，拖动分隔线可改尺寸。布局自动存到工作目录的 `ltc-layout.ini`，与灯光和相机预设分开保存。
+- 控制面板的栏目可以换顺序。按住彩色标题上下拖，蓝线标出会放到哪里，松开就放下，拖动时按 Esc 取消。单击标题仍是展开或收起。Floor Material 里的 Surface relief、Texture maps 和 Model 里的 Transform、Material 也能拖，只在自己那一栏里换位置。[拖动中和换过以后](Docs/Phase19/order.png)
+- 栏目前面的编号跟着位置变。顺序跟布局一起存进 `ltc-layout.ini`，下次启动还在。**View → Reset panel order** 恢复默认顺序，**F2** 只重置窗口布局，不改栏目顺序。
 - **View → Viewport only** 隐藏控制面板和日志，保留顶部菜单。点击 **View → Back to editor** 即可返回之前的布局。**F1** 可来回切换，**F2** 重置默认布局，**F11** 切换主窗口全屏。编辑文本时先单击视口再按快捷键。
 
 ## 自由相机

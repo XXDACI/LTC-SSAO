@@ -38,6 +38,8 @@
     <ClInclude Include="Dependencies\ImGuizmo\ImGuizmo.h"><Filter>ImGui</Filter></ClInclude>
     <ClCompile Include="Debug\TransformGizmo.cpp"><Filter>Debug</Filter></ClCompile>
     <ClInclude Include="Debug\TransformGizmo.h"><Filter>Debug</Filter></ClInclude>
+    <ClCompile Include="Debug\PanelOrder.cpp"><Filter>Debug</Filter></ClCompile>
+    <ClInclude Include="Debug\PanelOrder.h"><Filter>Debug</Filter></ClInclude>
     <ClCompile Include="Debug\ControlPanel.cpp"><Filter>Debug</Filter></ClCompile>
     <ClInclude Include="Debug\ControlPanel.h"><Filter>Debug</Filter></ClInclude>
     <ClCompile Include="Debug\DebugOverlay.cpp"><Filter>Debug</Filter></ClCompile>

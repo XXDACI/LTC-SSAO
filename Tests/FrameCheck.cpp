@@ -2043,14 +2043,14 @@ void CheckPanel()
     capture("model-focus.rgba");
     // Show all category colors together without changing the saved editor layout.
     auto* categories = window("Control Panel");
-    for (const char* label : {"1.  Camera", "2.  Area Light", "3.  Shadows & AO",
-                              "4.  Floor Material", "5.  Model", "6.  Post Processing", "7.  Presets"})
+    for (const char* label : {"###Camera", "###Area Light", "###Shadows & AO",
+                              "###Floor Material", "###Model", "###Post Processing", "###Presets"})
         categories->StateStorage.SetInt(categories->GetID(label), 0);
     ImGui::GetIO().AddMousePosEvent(750,350);
     for (int i=0; i<4; ++i) paint();
     Require(categories->ScrollMax.y==0, "collapsed panel categories");
     capture("categories.rgba");
-    categories->StateStorage.SetInt(categories->GetID("5.  Model"), 1);
+    categories->StateStorage.SetInt(categories->GetID("###Model"), 1);
     for (int i=0; i<3; ++i) paint();
     const auto sourceId=ImHashStr("Source",0,categories->GetID("Model"));
     const float modelX=categories->Pos.x+categories->Size.x*.25f;
@@ -2073,7 +2073,7 @@ void CheckPanel()
         Require(camera.Position()==eyeBefore,"picker moved camera");
     }
     std::cout<<"Model selector interaction passed."<<std::endl;
-    categories->StateStorage.SetInt(categories->GetID("3.  Shadows & AO"), 1);
+    categories->StateStorage.SetInt(categories->GetID("###Shadows & AO"), 1);
     for (int i=0;i<3;++i) paint();
     ImGui::SetScrollY(categories,0.f);
     for (int i=0;i<3;++i) paint();
@@ -2086,7 +2086,7 @@ void CheckPanel()
     Require(!scene.shadow.enabled,"shadow checkbox");
     pressShadow("Reset shadows");
     Require(scene.shadow.enabled && scene.model,"reset shadows");
-    categories->StateStorage.SetInt(categories->GetID("3.  Shadows & AO"), 0);
+    categories->StateStorage.SetInt(categories->GetID("###Shadows & AO"), 0);
     for (int i=0;i<3;++i) paint();
     ImGui::SetScrollY(categories,categories->ScrollMax.y);
     for (int i=0;i<4;++i) paint();
@@ -2294,6 +2294,170 @@ void CheckPanel()
     std::cout << "Native 150% pixel comparison passed." << std::endl;
     std::cout << "Docking checks passed." << std::endl;
 }
+
+// Titles move by dragging, fold by clicking, and never change a value on the way.
+void CheckPanelOrder()
+{
+    Renderer renderer;
+    Require(renderer.Initialize(), "order renderer");
+    Scene scene;
+    Camera camera;
+    InputManager input(camera, scene);
+    scene.model = Model::Load("Assets/Models/Torus.obj");
+    std::optional<ControlPanel> panel;
+    const auto frames = [&](int n) {
+        while (n--) panel->DrawFrame(renderer, scene, camera, input, 1280, 820);
+        Require(glGetError() == GL_NO_ERROR, "order render error");
+    };
+    const auto start = [&](const std::string& ini) {
+        panel.reset();
+        panel.emplace();
+        Require(panel->Initialize(nullptr), "order panel");
+        ImGui::LoadIniSettingsFromMemory(ini.data(), ini.size());
+        frames(4);
+    };
+    const auto saved = [] {
+        const std::string ini = ImGui::SaveIniSettingsToMemory();
+        const auto from = ini.find("[PanelOrder]");
+        Require(from != std::string::npos, "order is not saved");
+        return ini.substr(from, ini.find("\n\n", from)-from);
+    };
+    const auto controls = [] { return ImGui::FindWindowByName("Control Panel"); };
+    const auto open = [&](const char* name, int value) {
+        controls()->StateStorage.SetInt(controls()->GetID((std::string("###")+name).c_str()), value);
+    };
+    const auto isOpen = [&](const char* name) {
+        return controls()->StateStorage.GetInt(controls()->GetID((std::string("###")+name).c_str()), 1) != 0;
+    };
+    const auto foldAll = [&] {
+        for (const char* name : {"Camera", "Area Light", "Shadows & AO", "Floor Material", "Model",
+                                 "Post Processing", "Presets"}) open(name, 0);
+        ImGui::SetScrollY(controls(), 0);
+        frames(3);
+    };
+    const auto move = [&](float x, float y) { ImGui::GetIO().AddMousePosEvent(x, y); frames(1); };
+    const auto press = [&](bool down) { ImGui::GetIO().AddMouseButtonEvent(0, down); frames(1); };
+    const auto section = [&](const char* name) { return controls()->GetID((std::string("###")+name).c_str()); };
+    const auto group = [&](const char* name, const char* parent = nullptr) {
+        const auto seed = parent ? controls()->GetID(parent) : controls()->ID;
+        return ImHashStr("##title", 0, ImHashStr(name, 0, seed));
+    };
+    // The title is where the mouse finds it.
+    const auto row = [&](ImGuiID id) {
+        for (float y=controls()->InnerRect.Min.y+4; y<controls()->InnerRect.Max.y; y+=6) {
+            move(150, y);
+            if (ImGui::GetCurrentContext()->HoveredId == id) return y+4;
+        }
+        Require(false, "panel title not found");
+        return 0.f;
+    };
+    const auto drag = [&](float from, float to, bool release = true) {
+        move(150, from);
+        press(true);
+        for (int i=1; i<=6; ++i) move(150, from+(to-from)*i/6);
+        if (release) press(false);
+        frames(2);
+    };
+    const auto capture = [](const char* name) {
+        Pixels pixels(1280*820*4);
+        glReadBuffer(GL_BACK);
+        glReadPixels(0, 0, 1280, 820, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+        std::ofstream(name, std::ios::binary).write(reinterpret_cast<const char*>(pixels.data()), pixels.size());
+    };
+
+    start("");
+    const auto original = saved();
+    Require(original.find("Sections=Camera|Area Light|Shadows & AO|Floor Material|Model|Post Processing|Presets\n") !=
+            std::string::npos, "default panel order");
+    foldAll();
+
+    // A click, even a shaky one, folds and does not move.
+    float y = row(section("Model"));
+    drag(y, y);
+    Require(isOpen("Model"), "click opens a section");
+    drag(y, y+3);
+    Require(!isOpen("Model") && saved() == original, "shaky click folds a section");
+
+    // A drag moves and does not fold. Letting go near the start changes nothing.
+    y = row(section("Camera"));
+    drag(y, y+12);
+    Require(!isOpen("Camera") && saved() == original, "short drag must not reorder or unfold");
+    const float shadows = row(section("Shadows & AO"));
+    drag(shadows, y-8, false);
+    capture("order-drag.rgba");
+    ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, true); frames(3);
+    press(false);
+    Require(ImGui::IsAnyItemActive(), "a held Esc must not reach the program");
+    ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, false); frames(2);
+    Require(!ImGui::IsAnyItemActive(), "a canceled drag lets go");
+    Require(saved() == original && !isOpen("Shadows & AO"), "Esc cancels a drag");
+    // Leaving the program or hiding the panel in the middle of a drag cancels it too.
+    drag(shadows, y-8, false);
+    ImGui::GetIO().AddFocusEvent(false); frames(1);
+    ImGui::GetIO().AddFocusEvent(true); frames(1);
+    drag(shadows, y-8, false);
+    panel->Toggle(); frames(3);
+    panel->Toggle(); frames(3);
+    press(false);
+    Require(saved() == original, "an interrupted drag must not reorder");
+    drag(shadows, y-8);
+    Require(saved().find("Sections=Shadows & AO|Camera|Area Light|Floor Material|") != std::string::npos &&
+            !isOpen("Shadows & AO"), "drag a section to the top");
+    Require(row(section("Shadows & AO")) < row(section("Camera")), "drawn order");
+    drag(row(section("Camera")), row(section("Presets"))+20);
+    Require(saved().find("|Post Processing|Presets|Camera\n") != std::string::npos, "drag a section to the end");
+
+    // Groups move inside their own section, across sliders that must stay untouched.
+    open("Floor Material", 1);
+    frames(3);
+    ImGui::SetScrollY(controls(), 170);
+    frames(3);
+    const auto values = [&] {
+        const auto& f = scene.floor;
+        return std::vector<float>{f.Roughness(), f.metallic, f.f0, f.ambient, f.normalStrength, f.heightScale,
+            f.tiling.x, f.tiling.y, f.offset.x, f.offset.y, f.albedoGain, float(f.pom), float(f.fresnel), float(f.refine),
+            scene.modelScale, scene.modelRoughness, scene.modelPosition.x, scene.modelPosition.y, scene.modelRotation.x,
+            scene.modelTint.x, scene.light.Width(), scene.shadow.bias, scene.post.exposure};
+    };
+    const auto before = values();
+    drag(row(group("Texture maps")), row(group("Surface relief"))-20);
+    Require(saved().find("Floor=Texture maps|Surface relief\n") != std::string::npos, "drag a floor group up");
+    drag(row(group("Texture maps")), controls()->InnerRect.Max.y-60);
+    Require(saved().find("Floor=Surface relief|Texture maps\n") != std::string::npos, "drag a floor group down");
+    drag(row(group("Texture maps")), controls()->InnerRect.Min.y+45);
+    Require(saved().find("Floor=Texture maps|Surface relief\n") != std::string::npos, "a group stays in its section");
+    capture("order-floor.rgba");
+    foldAll();
+    open("Model", 1);
+    frames(3);
+    drag(row(group("Material", "Model")), row(group("Transform", "Model"))-10);
+    Require(saved().find("Model=Material|Transform") != std::string::npos, "drag a model group");
+    Require(values() == before, "a drag changed a value");
+
+    // The order survives a restart. A damaged line still yields every section once.
+    const std::string whole = ImGui::SaveIniSettingsToMemory();
+    const auto changed = saved();
+    start(whole);
+    Require(saved() == changed, "order after restart");
+    start("[PanelOrder][Control Panel]\nSections=Presets|Bogus|Presets|Camera\nFloor=\n\n");
+    Require(saved().find("Sections=Presets|Camera|Area Light|Shadows & AO|Floor Material|Model|Post Processing\n"
+                         "Floor=Surface relief|Texture maps\n") != std::string::npos, "damaged order");
+    // View > Reset panel order.
+    start(whole);
+    move(66, 10);
+    press(true);
+    press(false);
+    frames(1);
+    const auto& menus = ImGui::GetCurrentContext()->OpenPopupStack;
+    Require(menus.Size == 1 && menus[0].Window, "View menu for the order");
+    const auto* popup = menus[0].Window;
+    move(popup->Pos.x+35, popup->Pos.y+ImGui::GetStyle().WindowPadding.y+4.5f*ImGui::GetTextLineHeightWithSpacing());
+    press(true);
+    press(false);
+    frames(2);
+    Require(saved() == original, "reset panel order");
+    std::cout << "Panel order checks passed." << std::endl;
+}
 } // namespace
 
 int main(int argc, char** argv)
@@ -2325,6 +2489,7 @@ int main(int argc, char** argv)
         CheckShadows();
         CheckPostProcessing();
         CheckPanel();
+        CheckPanelOrder();
         std::cout << "Controls and frame checks passed." << std::endl;
     } catch (const std::exception& error) {
         std::cerr << error.what() << std::endl;

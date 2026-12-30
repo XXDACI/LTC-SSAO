@@ -1,5 +1,6 @@
 #pragma once
 #include "CommandParser.h"
+#include "PanelOrder.h"
 #include "TransformGizmo.h"
 #include "Graphics/ViewportTarget.h"
 #include "Input/RawMouse.h"
@@ -32,6 +33,7 @@ public:
 
 private:
     void Controls(Scene& scene, Camera& camera);
+    void Section(const std::string& name, int slot, Scene& scene, Camera& camera);
     void ModelControls(Scene& scene, Camera& camera);
     void Presets(Scene& scene, Camera& camera);
     void RefreshPresets();
@@ -66,5 +68,6 @@ private:
     std::string status_;
     std::deque<std::string> log_;
     CommandParser commands_;
+    PanelOrder order_;
     TransformGizmo gizmo_;
 };
