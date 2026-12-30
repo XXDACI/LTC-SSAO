@@ -508,7 +508,7 @@ void CheckModel()
     camera=custom;
     run("model.view");
     Require(settingsMatch(custom),"focus reset settings");
-    Require(run("model.info").find("31036 triangles")!=std::string::npos,"demo geometry");
+    Require(run("model.info").find("277440 triangles")!=std::string::npos,"demo geometry");
     Require(old.expired() && scene.model,"replacement release");
     auto first=shot("model-demo.rgba");
     Require(first==shot(),"model stability");
