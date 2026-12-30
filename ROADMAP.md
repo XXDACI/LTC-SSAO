@@ -102,3 +102,4 @@
 - [x] 第四步，消除模型身上一格一格的黑三角。影子改用与光照相同的平滑法线。[前后对比](Docs/Phase19/smooth.png)
 - [x] 第五步，提速。LTC 的多边形改在一个全局数组里就地裁剪，不再按值复制，画面不变。茶壶、花瓶等三个画面快 5 到 7 倍。[耗时表](README.md#phase-19--模型的影子)
 - [x] 第六步，花瓶网格加密到 3 倍，消除亮面上的淡格子。[前后对比](Docs/Phase19/vase.png)
+- [x] 面板调整。Shadows 改名为 Shadows & AO，移到 Area Light 和 Floor Material 之间，后面各栏编号顺延。[面板](Docs/Phase19/panel.png)

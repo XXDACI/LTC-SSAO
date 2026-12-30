@@ -201,6 +201,24 @@ void LightControls(AreaLight& light, bool shadows)
     if (ImGui::Button("Reset light")) light = {};
 }
 
+// Both groups decide where the scene gets darker. SSAO joins below the shadows later.
+void ShadowControls(ShadowSettings& shadow)
+{
+    if (!SectionHeader("3.  Shadows & AO", IM_COL32(78, 86, 100, 255))) return;
+    ImGui::PushID("Shadows");
+    ImGui::SeparatorText("Shadows");
+    ImGui::Checkbox("Enable shadows", &shadow.enabled);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("One depth map from the center of the light. Hard edges.");
+    ImGui::BeginDisabled(!shadow.enabled);
+    Slider("Bias", shadow.bias, 0, ShadowSettings::MaxBias);
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("In shadow map texels. Too low: stripes on the model.\nToo high: thin shadows disappear.");
+    ImGui::EndDisabled();
+    if (ImGui::Button("Reset shadows")) shadow = {};
+    ImGui::PopID();
+}
+
 std::filesystem::path PickFile(const wchar_t* title, const wchar_t* filter)
 {
     std::wstring filename(32768,L'\0');
@@ -219,7 +237,7 @@ std::filesystem::path PickFile(const wchar_t* title, const wchar_t* filter)
 
 std::string MaterialControls(Material& floor)
 {
-    if (!SectionHeader("3.  Floor Material", IM_COL32(20, 88, 78, 255))) return {};
+    if (!SectionHeader("4.  Floor Material", IM_COL32(20, 88, 78, 255))) return {};
     std::string status;
     const char* label = "Custom";
     for (const auto& p : Material::Presets()) if (floor.preset==p.key) label = p.label;
@@ -405,7 +423,7 @@ void ControlPanel::RefreshPresets()
 
 void ControlPanel::Presets(Scene& scene, Camera& camera)
 {
-    if (!SectionHeader("6.  Presets", IM_COL32(75, 85, 37, 255))) return;
+    if (!SectionHeader("7.  Presets", IM_COL32(75, 85, 37, 255))) return;
     if (ImGui::BeginCombo("Saved", "Choose a preset")) {
         if (ImGui::IsWindowAppearing()) RefreshPresets();
         if (presets_.empty()) ImGui::TextDisabled("No saved presets");
@@ -496,7 +514,7 @@ void ControlPanel::Layout(Scene& scene, Camera& camera)
 
 void ControlPanel::ModelControls(Scene& scene, Camera& camera)
 {
-    if (!SectionHeader("4.  Model", IM_COL32(85, 61, 132, 255))) return;
+    if (!SectionHeader("5.  Model", IM_COL32(85, 61, 132, 255))) return;
     ImGui::PushID("Model");
     const auto* preset = scene.model ? scene.model->Builtin() : nullptr;
     const bool custom = scene.model && !preset;
@@ -598,6 +616,9 @@ void ControlPanel::Controls(Scene& scene, Camera& camera)
         if (focusFloor_ || focusLight_) ImGui::SetNextItemOpen(focusLight_);
         LightControls(scene.light,scene.shadow.enabled);
         ImGui::Spacing();
+        if (focusFloor_) ImGui::SetNextItemOpen(false);
+        ShadowControls(scene.shadow);
+        ImGui::Spacing();
         if (focusFloor_ || focusLight_) {
             ImGui::SetNextItemOpen(true);
             ImGui::SetScrollY(0);
@@ -608,7 +629,7 @@ void ControlPanel::Controls(Scene& scene, Camera& camera)
         ImGui::Spacing();
         ModelControls(scene, camera);
         ImGui::Spacing();
-        if (SectionHeader("5.  Post Processing", IM_COL32(126, 50, 78, 255))) {
+        if (SectionHeader("6.  Post Processing", IM_COL32(126, 50, 78, 255))) {
             auto& post = scene.post;
             ImGui::TextDisabled("HDR 16F  >  SDR 8-bit");
             ImGui::SliderFloat("Exposure", &post.exposure, PostSettings::MinEV, PostSettings::MaxEV,
@@ -625,21 +646,6 @@ void ControlPanel::Controls(Scene& scene, Camera& camera)
         }
         ImGui::Spacing();
         Presets(scene, camera);
-        ImGui::Spacing();
-        if (SectionHeader("7.  Shadows", IM_COL32(78, 86, 100, 255))) {
-            ImGui::PushID("Shadows");
-            auto& shadow = scene.shadow;
-            ImGui::Checkbox("Enable shadows", &shadow.enabled);
-            if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("One depth map from the center of the light. Hard edges.");
-            ImGui::BeginDisabled(!shadow.enabled);
-            Slider("Bias", shadow.bias, 0, ShadowSettings::MaxBias);
-            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-                ImGui::SetTooltip("In shadow map texels. Too low: stripes on the model.\nToo high: thin shadows disappear.");
-            ImGui::EndDisabled();
-            if (ImGui::Button("Reset shadows")) shadow = {};
-            ImGui::PopID();
-        }
         ImGui::PopItemWidth();
         ImGui::Spacing();
         ImGui::TextDisabled("Ctrl + click to enter a value");

@@ -1756,8 +1756,16 @@ void CheckPanel()
     Require(scene.light.yaw>40,"light yaw slider");
     drag(60,635+rows,60,635+rows);
     Require(scene.light.yaw==0,"reset rotation");
+    // Scroll past the open shadow group: header, title, checkbox, slider and button.
+    const float gap=ImGui::GetStyle().ItemSpacing.y;
+    const auto scrollTo=[&](float y) {
+        ImGui::SetScrollY(controls,y);
+        for (int i=0;i<3;++i) frame();
+    };
+    scrollTo(4*step+ImGui::GetTextLineHeightWithSpacing()+gap);
     drag(60,609+4*step+rows,167,609+4*step+rows);
     Require(scene.floor.Roughness()>.65f,"floor roughness slider");
+    scrollTo(0);
     scene.floor = {};
     drag(115,306,115,306); // Hide timing overlay for the material capture.
     move(23,10);
@@ -1774,18 +1782,18 @@ void CheckPanel()
     Require(scene.floor.preset=="stone" && scene.floor.pom,"floor demo menu");
     capture("demo.rgba");
     const float hintHeight=ImGui::GetTextLineHeightWithSpacing();
-    const float fresnelY=323+hintHeight;
+    const float fresnelY=323+hintHeight+step+gap; // Below the collapsed shadow header.
     drag(22,fresnelY,22,fresnelY);
     Require(!scene.floor.fresnel,"Fresnel panel off");
     drag(22,fresnelY,22,fresnelY);
     Require(scene.floor.fresnel,"Fresnel panel on");
-    const float reliefY=376+ImGui::GetFrameHeightWithSpacing()+hintHeight;
+    const float reliefY=376+2*step+gap+hintHeight;
     drag(102,reliefY,102,reliefY);
     Require(!scene.floor.pom,"POM toggle");
     drag(22,reliefY,22,reliefY);
     Require(!scene.floor.maps[Material::Normal].enabled,"normal toggle");
     const auto stoneBase=scene.floor.maps[Material::Base].image;
-    drag(165,786,165,786); // Reset material
+    drag(165,786+step+gap,165,786+step+gap); // Reset material
     Require(scene.floor.preset=="stone" && scene.floor.maps[Material::Base].image==stoneBase &&
             scene.floor.maps[Material::Normal].enabled && scene.floor.pom &&
             scene.floor.Roughness()==.36f, "panel reset must keep the selected stone");
@@ -2035,14 +2043,14 @@ void CheckPanel()
     capture("model-focus.rgba");
     // Show all category colors together without changing the saved editor layout.
     auto* categories = window("Control Panel");
-    for (const char* label : {"1.  Camera", "2.  Area Light", "3.  Floor Material",
-                              "4.  Model", "5.  Post Processing", "6.  Presets", "7.  Shadows"})
+    for (const char* label : {"1.  Camera", "2.  Area Light", "3.  Shadows & AO",
+                              "4.  Floor Material", "5.  Model", "6.  Post Processing", "7.  Presets"})
         categories->StateStorage.SetInt(categories->GetID(label), 0);
     ImGui::GetIO().AddMousePosEvent(750,350);
     for (int i=0; i<4; ++i) paint();
     Require(categories->ScrollMax.y==0, "collapsed panel categories");
     capture("categories.rgba");
-    categories->StateStorage.SetInt(categories->GetID("4.  Model"), 1);
+    categories->StateStorage.SetInt(categories->GetID("5.  Model"), 1);
     for (int i=0; i<3; ++i) paint();
     const auto sourceId=ImHashStr("Source",0,categories->GetID("Model"));
     const float modelX=categories->Pos.x+categories->Size.x*.25f;
@@ -2065,9 +2073,9 @@ void CheckPanel()
         Require(camera.Position()==eyeBefore,"picker moved camera");
     }
     std::cout<<"Model selector interaction passed."<<std::endl;
-    categories->StateStorage.SetInt(categories->GetID("7.  Shadows"), 1);
+    categories->StateStorage.SetInt(categories->GetID("3.  Shadows & AO"), 1);
     for (int i=0;i<3;++i) paint();
-    ImGui::SetScrollY(categories,categories->ScrollMax.y);
+    ImGui::SetScrollY(categories,0.f);
     for (int i=0;i<3;++i) paint();
     capture("shadow-panel.rgba");
     auto pressShadow=[&](const char* name) {
@@ -2078,7 +2086,7 @@ void CheckPanel()
     Require(!scene.shadow.enabled,"shadow checkbox");
     pressShadow("Reset shadows");
     Require(scene.shadow.enabled && scene.model,"reset shadows");
-    categories->StateStorage.SetInt(categories->GetID("7.  Shadows"), 0);
+    categories->StateStorage.SetInt(categories->GetID("3.  Shadows & AO"), 0);
     for (int i=0;i<3;++i) paint();
     ImGui::SetScrollY(categories,categories->ScrollMax.y);
     for (int i=0;i<4;++i) paint();

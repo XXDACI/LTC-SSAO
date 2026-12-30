@@ -31,7 +31,7 @@ Pop-Location
 - 点数不决定影子有多软，那由灯的大小和物体离地面的远近决定。[小灯和大灯](Docs/Phase19/size.png)
 - 滑条下面显示深度图占用的显存。32 个点 128 MiB，64 个点 256 MiB。**Reset light** 还原成 32。[面板](Docs/Phase19/light.png)
 
-最下面的 **7. Shadows** 管开关和 Bias。
+紧接着的 **3. Shadows & AO** 管影子的开关和 Bias。SSAO 做好后，它的参数也放在这一栏。
 
 - **Enable shadows** 开关影子。关掉后画面和加影子以前一样。
 - **Bias** 把被检查的点从表面抬起来一点，单位是深度图的格子，范围 0 到 10，默认 2。调到 0 会看见模型身上出现条纹，调得太大影子会跟物体脱开。
@@ -39,7 +39,7 @@ Pop-Location
 
 移动、旋转灯或模型，影子每帧跟着更新。影子落在地板和模型自己身上。Ambient 补光不受影子影响，默认 Ambient 为 0，影子里是全黑。
 
-以下三张是 1 个点时拍的。[关和开](Docs/Phase19/shadow.png) · [模型自己身上的影子与 Bias 0 的条纹](Docs/Phase19/self.png) · [移动灯](Docs/Phase19/move.png) · [Shadows 面板](Docs/Phase19/panel.png)
+以下三张是 1 个点时拍的。[关和开](Docs/Phase19/shadow.png) · [模型自己身上的影子与 Bias 0 的条纹](Docs/Phase19/self.png) · [移动灯](Docs/Phase19/move.png) · [Shadows & AO 面板](Docs/Phase19/panel.png)
 
 ```text
 light.points 1
@@ -75,7 +75,7 @@ LTC12 预设保存点数、开关和 Bias。读取 LTC11 时点数保持当前�
 
 ![依次为移动、旋转和等比缩放](Docs/Phase11.1/modes.png)
 
-先在 **4. Model** 选择模型，按需要点 **Focus**。视口左上角出现 Select、Move、Rotate、Scale。点击模型表面进入移动模式，点击空白或 Select 取消选择。当前只有一个模型，也可以直接选择工具。工具栏在窄视口下使用简写。
+先在 **5. Model** 选择模型，按需要点 **Focus**。视口左上角出现 Select、Move、Rotate、Scale。点击模型表面进入移动模式，点击空白或 Select 取消选择。当前只有一个模型，也可以直接选择工具。工具栏在窄视口下使用简写。
 
 - **W** 移动。拖红、绿、蓝箭头分别沿世界 X、Y、Z 移动。拖绿色平面手柄可以沿地板移动，保持 Y。拖白色中心点沿屏幕平面移动。
 - **E** 旋转。拖动彩色圆弧绕对应的世界轴旋转。白色外环绕视线旋转。
@@ -89,7 +89,7 @@ Debug/TransformGizmo.cpp 集成 [ImGuizmo](https://github.com/CedricGuillemet/Im
 
 ## Phase 9  模型选择与静态 OBJ / FBX 导入
 
-在 **Control Panel → 4. Model → Source** 选择 Vase、Utah Teapot 或 Torus。选择 Custom... 或点击 **Import OBJ / FBX...** 可从磁盘加载文件。每次显示一个模型，取消或读取失败会保留当前模型，错误显示在 Debug Log。选择 None 或 Clear 可清空模型。
+在 **Control Panel → 5. Model → Source** 选择 Vase、Utah Teapot 或 Torus。选择 Custom... 或点击 **Import OBJ / FBX...** 可从磁盘加载文件。每次显示一个模型，取消或读取失败会保留当前模型，错误显示在 Debug Log。选择 None 或 Clear 可清空模型。
 
 **Focus** 将镜头对准当前模型。**Reload** 从原路径重读几何，保留位移、旋转、缩放、颜色和粗糙度。模型的 Base color 和 Roughness 独立于地板。通过 Source 切换模型时，灯光、地板、相机和后处理保持不变。
 
@@ -138,7 +138,7 @@ model.demo
 
 ## Phase 8  HDR 与后处理
 
-在左侧找到 **5. Post Processing**。展开后能看到 Exposure、Tone map、Dithering 和 Reset post。也可在纯视口模式选 View → Dithering。默认 0 EV、Reinhard、开启抖动。Reset post 仅还原这三项。LTC10 起保存这三项，LTC1 至 LTC9 使用默认值。
+在左侧找到 **6. Post Processing**。展开后能看到 Exposure、Tone map、Dithering 和 Reset post。也可在纯视口模式选 View → Dithering。默认 0 EV、Reinhard、开启抖动。Reset post 仅还原这三项。LTC10 起保存这三项，LTC1 至 LTC9 使用默认值。
 
 在 Debug Log 输入以下命令。省略参数会显示当前状态。保持灯光不动再改曝光，+1 EV 让映射前的信号翻倍。范围为 -5 至 +5 EV。
 
@@ -257,7 +257,7 @@ material.info
 
 ![Scene 菜单中的 Floor demo](Docs/Phase5/demo.png)
 
-在场景预设中保存需要保留的参数。点 **Scene → Floor demo**，切换到石砖特写，相机与灯光组自动收起。演示会改变机位、灯光和地板。**Reset all** 恢复默认纯色与 Fly 相机。只换材质可在 **3. Floor Material → Surface** 选 Plain、Paving stone、Wood deck、Floor tiles、Concrete、金属、塑料或 Legacy。切换 Surface 会重置材质参数。数值是可调整的演示起点。
+在场景预设中保存需要保留的参数。点 **Scene → Floor demo**，切换到石砖特写，相机与灯光组自动收起。演示会改变机位、灯光和地板。**Reset all** 恢复默认纯色与 Fly 相机。只换材质可在 **4. Floor Material → Surface** 选 Plain、Paving stone、Wood deck、Floor tiles、Concrete、金属、塑料或 Legacy。切换 Surface 会重置材质参数。数值是可调整的演示起点。
 
 | 石砖 · 默认无补光 | 木板 · 默认无补光 |
 | --- | --- |
