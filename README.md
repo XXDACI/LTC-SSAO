@@ -15,7 +15,7 @@ Push-Location .\build\x64\Release
 Pop-Location
 ```
 
-程序按工作目录读取文件。部署时保留可执行文件旁的 `Shaders/LTC/`、`Assets/LTC/`、`Assets/Floors/`、`Assets/Models/`、`Shaders/Post/`、`Shaders/Shadow/`、`ImGuizmo-LICENSE.txt`、`ufbx-LICENSE.txt`、`glew32.dll` 和 `freeglut.dll`。只改 shader 时使用“生成项目”并核对输出目录，勿直接编辑 build 下的副本。
+程序按工作目录读取文件。每次生成都会把改过的 shader 和素材复制到可执行文件旁，只改 shader 时也一样。部署时保留可执行文件旁的 `Shaders/LTC/`、`Assets/LTC/`、`Assets/Floors/`、`Assets/Models/`、`Shaders/Post/`、`Shaders/Shadow/`、`ImGuizmo-LICENSE.txt`、`ufbx-LICENSE.txt`、`glew32.dll` 和 `freeglut.dll`。只改 shader 时使用“生成项目”并核对输出目录，勿直接编辑 build 下的副本。
 
 ## Phase 19  模型的影子
 
