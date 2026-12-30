@@ -17,6 +17,49 @@ Pop-Location
 
 程序按工作目录读取文件。每次生成都会把改过的 shader 和素材复制到可执行文件旁，只改 shader 时也一样。部署时保留可执行文件旁的 `Shaders/LTC/`、`Assets/LTC/`、`Assets/Floors/`、`Assets/Models/`、`Shaders/Post/`、`Shaders/Shadow/`、`ImGuizmo-LICENSE.txt`、`ufbx-LICENSE.txt`、`glew32.dll` 和 `freeglut.dll`。只改 shader 时使用“生成项目”并核对输出目录，勿直接编辑 build 下的副本。
 
+## Phase 12  先记表面，再算光
+
+![左上颜色，右上法线，左下深度，右下算完光的画面](Docs/Phase12/gbuffer.jpg)
+
+以前画到一个像素就马上算光（Forward）。花瓶挡住的地板也算过一遍，然后被盖掉。现在分两遍（Deferred）：第一遍只记下每个像素最前面是什么，第二遍再给每个像素算一次光。画面不变，近看花瓶时快两到三倍。
+
+**切换**。菜单 **View → Deferred rendering**，默认打开，取消勾选就是旧画法。两种画面看起来应该一样，看右上角的 FPS。Debug Log 里也能用：
+
+```
+render.path
+render.path forward
+render.path deferred
+```
+
+预设不保存这个开关，读预设时保持当前的选择。Reset all 恢复为 Deferred。
+
+**每个像素存什么**。一共 16 字节，其中深度原来就有，新增 12 字节。1080p 下显存由 23.7 MiB 变成 47.5 MiB，不含影子的深度图。第一次用 Deferred 时才分配。
+
+| 表 | 格式 | 内容 |
+|---|---|---|
+| Base | SRGB8_ALPHA8 | 颜色、金属度 |
+| Normal | RG16 | 世界空间法线，八面体编码 |
+| Material | RGB10_A2 | 粗糙度、AO、F0 的平方根、编号（0 背景，1 地板，2 模型） |
+| Depth | DEPTH24 | 深度，位置由它算回来 |
+
+**实现**。`Shaders/LTC/gbuffer.frag` 查材质并写表。`Shaders/LTC/deferred.frag` 读表、算回位置，再调用和旧画法相同的 `Shade`，所以 LTC 和影子只有一份代码。`gbuffer.glsl` 管打包、拆包和位置还原，SSAO 也会用它。`Graphics/GBuffer` 管这些纹理。编号照样写进 HDR 的 alpha，点选和抖动不用改。灯板自己发光，最后单独画，和同一张深度比远近。
+
+**耗时**。RTX 5090 笔记本显卡，1920×1080，32 个影子点，Release x64，两种画法轮流画 6 轮取中位数。帧数由毫秒换算，只含场景渲染。
+
+| 画面 | Forward | Deferred | 帧数 |
+|---|---|---|---|
+| 空的纯色地板 | 0.26 ms | 0.32 ms | 3812 → 3088 |
+| 石头地板，开视差 | 0.67 ms | 0.70 ms | 1485 → 1437 |
+| 茶壶 | 1.34 ms | 1.26 ms | 746 → 793 |
+| Model demo | 1.47 ms | 1.45 ms | 678 → 689 |
+| 整个花瓶，4×4 的灯 | 3.28 ms | 1.56 ms | 305 → 643 |
+| 花瓶近看 | 7.41 ms | 3.50 ms | 135 → 286 |
+| 花瓶放大 3 倍近看 | 12.98 ms | 4.25 ms | 77 → 235 |
+
+没有东西被挡住时没得省，还多了写表和读表，所以空地板慢 0.06 ms。
+
+**验证**。CheckDeferred 用 13 个场景逐像素比较两种画法，每个场景再点选 576 个位置。12 个场景最多差 2 级（满分 255）。1 个影子点的硬影子有 2 个像素在亮和暗之间翻转，因为位置是从深度算回来的，有极小误差。改大小后的第一帧和第二帧相同。旧画法与改动前逐字节相同。x64 与 Win32 的 Debug、Release 均通过。
+
 ## Phase 19  模型的影子
 
 ![左边 1 个点，右边 32 个点](Docs/Phase19/soft.png)
@@ -385,8 +428,8 @@ LTC4 保存灯色、周期位置和静态材质颜色，加载后暂停。LTC1 �
 - `Camera/Camera.cpp` 维护机位和目标点，计算自由移动、原地转向、轨道构图和投影视图矩阵。
 - `Scene/AreaLight.cpp` 维护灯板几何与运动。方向键调整宽高，Page Up / Page Down 调整强度。
 - `Scene/Material.cpp` 维护地板材质。方括号调粗糙度。已移除数字键 1、2 的自动变色功能。Ctrl + Shift + R 复位，Esc 在拖动时取消操作，空闲时退出。
-- `Renderer/Renderer.cpp` 需要时先画灯面各点的深度图，再绑定 LUT 和 uniform，绘制地板、模型与灯板。`Shaders/Shadow/` 是深度图用的着色器。`Graphics/` 负责 VAO、VBO、DDS 纹理和深度图数组的生命周期。
-- `Shaders/LTC/area.frag` 用 `#include` 拼起四个文件，cyGL 读取时展开：`surface.glsl` 规定一个可见点有哪些材质数据，`material.glsl` 查贴图填好它，`shadow.glsl` 算影子，`light.glsl` 的 `Shade` 算光。查材质和算光分开，后面的延迟渲染可以共用同一份光照代码。
+- `Renderer/Renderer.cpp` 需要时先画灯面各点的深度图，再按 `Scene::deferred` 选一条路：先写 G-Buffer 再统一算光，或者边画边算光。最后画灯板。`Shaders/Shadow/` 是深度图用的着色器。`Graphics/` 负责 VAO、VBO、DDS 纹理和深度图数组和 G-Buffer 的生命周期。
+- `Shaders/LTC/area.frag` 用 `#include` 拼起四个文件，cyGL 读取时展开：`surface.glsl` 规定一个可见点有哪些材质数据，`material.glsl` 查贴图填好它，`shadow.glsl` 算影子，`light.glsl` 的 `Shade` 算光。旧画法用它，最后画灯板也用它。`gbuffer.frag` 和 `deferred.frag` 是延迟渲染的两遍，共用同样的文件。
 - `Shaders/LTC/light.glsl` 在一个全局数组里按需裁剪几何地板、局部法线和变换余弦半球，再沿边积分，最后乘 `SoftShadow` 给出的可见比例。AreaLight 提供共用轮廓，星形显示用十个三角形，光照用五个凸四边形。`Debug/DebugOverlay.cpp` 只用于旧画面回归测试。
 
 ## 验证

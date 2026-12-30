@@ -39,6 +39,16 @@ vec3 DecodeColor(vec3 c)
     return mix(c/12.92, pow((c+0.055)/1.055,vec3(2.4)),greaterThan(c,vec3(.04045)));
 }
 
+vec3 ModelNormal(vec3 P, vec3 smoothNormal, vec3 eye)
+{
+    // Orient the entire visible face consistently. Flipping a smooth
+    // normal per pixel produces bright seams at grazing angles.
+    vec3 face = normalize(cross(dFdx(P), dFdy(P)));
+    vec3 N = dot(smoothNormal, smoothNormal) > 1e-10 ? normalize(smoothNormal) : face;
+    if (dot(face, N) < 0.0) N = -N;
+    return dot(eye - P, N) <= 0.0 ? face : N;
+}
+
 Surface ModelSurface(vec3 N)
 {
     // Uniform dielectric preview independent of floor textures and UVs.

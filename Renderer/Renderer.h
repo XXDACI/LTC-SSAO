@@ -1,6 +1,7 @@
 #pragma once
 #include "Camera/Camera.h"
 #include "Scene/Scene.h"
+#include "Graphics/GBuffer.h"
 #include "Graphics/Mesh.h"
 #include "Graphics/ShadowMaps.h"
 #include "Graphics/ViewportTarget.h"
@@ -16,7 +17,11 @@ public:
     void Render(const Scene& scene, const Camera& camera, int width, int height, Pick* pick = nullptr);
 
 private:
-    void BindFloor(const Material& material);
+    // Draws floor and model with either the forward or the G-Buffer shader.
+    void DrawSurfaces(cy::GLSLProgram& program, const Scene& scene, const CameraFrame& frame);
+    void BindFloor(cy::GLSLProgram& program, const Material& material);
+    // Everything light.glsl and shadow.glsl need, for the forward or the deferred shader.
+    void BindLight(cy::GLSLProgram& program, const Scene& scene, const CameraFrame& frame, int shadowPoints);
     // Returns the number of light points with a depth map, 0 without shadows.
     int DrawShadowMaps(const Scene& scene);
     struct MapBinding {
@@ -28,9 +33,11 @@ private:
     void UpdatePanel(const AreaLight& light);
 
     ViewportTarget hdr_{ViewportTarget::Format::Hdr};
+    GBuffer gbuffer_; // Allocated on the first deferred frame.
     cy::GLSLProgram post_;
     Mesh fullScreen_;
-    cy::GLSLProgram program_;
+    cy::GLSLProgram program_; // Forward, and the emitter in both paths.
+    cy::GLSLProgram surfaces_, lighting_; // The two deferred passes.
     Texture ltcMatrix_;
     Texture ltcAmplitude_;
     Texture ltcSchlick_;

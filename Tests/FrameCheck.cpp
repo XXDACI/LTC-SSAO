@@ -2458,6 +2458,80 @@ void CheckPanelOrder()
     Require(saved() == original, "reset panel order");
     std::cout << "Panel order checks passed." << std::endl;
 }
+// Both render paths share one light, so they must agree on every pixel.
+void CheckDeferred()
+{
+    Renderer renderer;
+    Require(renderer.Initialize(), "deferred renderer");
+    Camera camera;
+    Scene scene;
+    CommandParser commands("framecheck-presets");
+    auto run = [&](const std::string& line) {
+        const auto reply = commands.Execute(line,camera,scene);
+        Require(!reply.starts_with("[ERROR]"), "deferred command");
+        return reply;
+    };
+    Require(scene.deferred && run("render.path").ends_with("path=deferred"), "deferred is the default");
+    Require(commands.Execute("render.path fast",camera,scene).starts_with("[ERROR]") && scene.deferred,
+            "invalid render path");
+    run("save path");
+    run("render.path forward");
+    run("load path");
+    Require(!scene.deferred, "presets keep the render path");
+
+    auto frame = [&](bool deferred, int width=960, int height=540) {
+        scene.deferred = deferred;
+        renderer.Render(scene,camera,width,height);
+        Require(glGetError() == GL_NO_ERROR, "render path GL error");
+        return ReadFrame();
+    };
+    // Stored values are rounded, so allow three steps of 255. On a hard edge
+    // rounding can also flip a pixel between lit and dark. Allow very few of those.
+    auto compare = [&](const char* name) {
+        const auto forward = frame(false), deferred = frame(true);
+        int largest = 0;
+        long changed = 0, flipped = 0;
+        for (size_t i=0; i<forward.size(); ++i) {
+            const int error = std::abs(int(forward[i])-int(deferred[i]));
+            largest = (std::max)(largest,error);
+            changed += error > 0;
+            flipped += error > 3 && i%4 == 1; // Green only, once per pixel.
+        }
+        std::cout << "Deferred " << name << ": max " << largest << ", changed "
+                  << 100.*changed/forward.size() << "%, flipped pixels " << flipped << std::endl;
+        Require(flipped <= 5, "deferred frame differs from forward");
+        for (int y=15; y<540; y+=30) for (int x=15; x<960; x+=30) {
+            Renderer::Pick a{x,y}, b{x,y};
+            scene.deferred = false;
+            renderer.Render(scene,camera,960,540,&a);
+            scene.deferred = true;
+            renderer.Render(scene,camera,960,540,&b);
+            Require(a.model == b.model, "deferred picking");
+        }
+    };
+    auto start = [&] { run("reset"); run("light.sweep off"); };
+    start(); compare("plain floor");
+    for (const char* preset : {"stone","wood","legacy"}) {
+        start(); run(std::string("material.preset ")+preset); compare(preset);
+    }
+    start(); run("material.preset stone"); run("material.ambient 0.3"); run("material.metallic 1");
+    run("material.map metallic off"); compare("metal with ambient");
+    start(); run("material.fresnel off"); compare("no Fresnel");
+    start(); run("model.load Assets/Models/utah_teapot.obj"); run("model.view"); compare("teapot");
+    start(); run("model.demo"); compare("vase");
+    camera.SetOrbit(-60,35,3); camera.SetTarget(scene.ModelPose().center); compare("vase close");
+    camera.SetOrbit(-60,20,30); camera.SetTarget(scene.ModelPose().center); compare("vase far");
+    run("light.shape star"); run("light.points 1"); compare("star, hard shadow");
+    run("shadow.enabled off"); compare("no shadow");
+    start(); camera.SetOrbit(0,-20,10); compare("below the floor");
+
+    // New targets must not replace the lookup tables that are already bound.
+    start(); run("model.demo");
+    renderer.Render(scene,camera,500,300);
+    const auto first = frame(true);
+    Require(first == frame(true), "first deferred frame after a resize");
+    std::cout << "Deferred rendering checks passed." << std::endl;
+}
 } // namespace
 
 int main(int argc, char** argv)
@@ -2487,6 +2561,7 @@ int main(int argc, char** argv)
         CheckFloors();
         CheckModel();
         CheckShadows();
+        CheckDeferred();
         CheckPostProcessing();
         CheckPanel();
         CheckPanelOrder();

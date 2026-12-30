@@ -27,9 +27,14 @@ Renderer::LightView Renderer::ViewFrom(const cy::Vec3f& eye, const cy::Vec3f& fa
             cy::Matrix4f::View(eye,eye+forward,up), eye, 2.f*slope/size};
 }
 
+// The shadow maps end at unit 10. Fragment shaders have at least 16 units.
+static constexpr int GBufferUnit = 11;
+
 bool Renderer::Initialize()
 {
-    if (!program_.BuildFilesEx("Shaders/LTC/area.vert", "Shaders/LTC/area.frag"))
+    if (!program_.BuildFilesEx("Shaders/LTC/area.vert", "Shaders/LTC/area.frag") ||
+        !surfaces_.BuildFilesEx("Shaders/LTC/area.vert", "Shaders/LTC/gbuffer.frag") ||
+        !lighting_.BuildFilesEx("Shaders/Post/display.vert", "Shaders/LTC/deferred.frag"))
         return false;
     if (!ltcMatrix_.LoadLtcDDS("Assets/LTC/ltc_mat.dds", Texture::LtcTable::Matrix) ||
         !ltcSchlick_.LoadLtcDDS("Assets/LTC/ltc_schlick.dds", Texture::LtcTable::Matrix) ||
@@ -51,15 +56,22 @@ bool Renderer::Initialize()
         {-50, 0, -50}, {50, 0, 50}, {-50, 0, 50}
     };
     floor_.Upload(vertices, GL_STATIC_DRAW);
-    program_.Bind();
-    program_["ltc_mat"] = 0;
-    program_["ltc_mag"] = 1;
-    program_["ltc_schlick"] = 8;
-    program_["shadowMaps"] = 9;
-    program_["shadowDepth"] = 10;
-    program_["twoSided"] = 0;
+    for (auto* program : {&program_, &lighting_}) {
+        program->Bind();
+        (*program)["ltc_mat"] = 0;
+        (*program)["ltc_mag"] = 1;
+        (*program)["ltc_schlick"] = 8;
+        (*program)["shadowMaps"] = 9;
+        (*program)["shadowDepth"] = 10;
+        (*program)["twoSided"] = 0;
+    }
+    const char* tables[] = {"gBase","gNormal","gMaterial","gDepth"};
+    for (int i=0; i<4; ++i) lighting_[tables[i]] = GBufferUnit+i;
     const char* samplers[]={"baseTex","normalTex","roughTex","metalTex","aoTex","heightTex"};
-    for (int i=0; i<Material::Count; ++i) program_[samplers[i]] = 2+i;
+    for (auto* program : {&program_, &surfaces_}) {
+        program->Bind();
+        for (int i=0; i<Material::Count; ++i) (*program)[samplers[i]] = 2+i;
+    }
     return true;
 }
 
@@ -87,14 +99,17 @@ void Renderer::UpdatePanel(const AreaLight& light)
     }
     panel_.Upload(triangles,GL_DYNAMIC_DRAW);
     static_assert(sizeof(cy::Vec3f)==3*sizeof(float));
-    program_.SetUniform("lightCorners[0]",corners.data(),int(corners.size()));
-    program_["lightCount"]=int(corners.size());
-    program_["starLight"]=int(star);
-    program_["lightCenter"]=center;
+    for (auto* program : {&program_, &lighting_}) {
+        program->Bind();
+        program->SetUniform("lightCorners[0]",corners.data(),int(corners.size()));
+        (*program)["lightCount"]=int(corners.size());
+        (*program)["starLight"]=int(star);
+        (*program)["lightCenter"]=center;
+    }
     uploadedLight_=light;
 }
 
-void Renderer::BindFloor(const Material& m)
+void Renderer::BindFloor(cy::GLSLProgram& program, const Material& m)
 {
     int mask = 0;
     for (int i=0; i<Material::Count; ++i) {
@@ -111,20 +126,19 @@ void Renderer::BindFloor(const Material& m)
         if (map.enabled && map.image && !m.legacy) mask |= 1<<i;
     }
     glActiveTexture(GL_TEXTURE0);
-    program_["mapMask"] = mask;
-    program_["usePbr"] = int(!m.legacy);
-    program_["useFresnel"] = int(m.fresnel);
-    program_["refineReflection"] = int(m.refine);
-    program_["baseTint"] = m.base;
-    program_["albedoGain"] = m.albedoGain;
-    program_["metallic"] = m.metallic;
-    program_["dielectricF0"] = m.f0;
-    program_["ambient"] = m.ambient;
-    program_["tileUV"] = m.tiling;
-    program_["offsetUV"] = m.offset;
-    program_["normalStrength"] = m.normalStrength;
-    program_["flipGreen"] = int(m.flipGreen);
-    program_["heightScale"] = m.pom ? m.heightScale : 0.f;
+    program["mapMask"] = mask;
+    program["usePbr"] = int(!m.legacy);
+    program["useFresnel"] = int(m.fresnel);
+    program["refineReflection"] = int(m.refine);
+    program["baseTint"] = m.base;
+    program["albedoGain"] = m.albedoGain;
+    program["metallic"] = m.metallic;
+    program["dielectricF0"] = m.f0;
+    program["tileUV"] = m.tiling;
+    program["offsetUV"] = m.offset;
+    program["normalStrength"] = m.normalStrength;
+    program["flipGreen"] = int(m.flipGreen);
+    program["heightScale"] = m.pom ? m.heightScale : 0.f;
 }
 
 int Renderer::DrawShadowMaps(const Scene& scene)
@@ -170,18 +184,60 @@ int Renderer::DrawShadowMaps(const Scene& scene)
         drawn_ = {scene.model,pose,scene.modelScale,std::move(views)};
     }
 
-    program_.Bind();
-    program_["shadowBias"] = scene.shadow.bias;
-    program_["pointSpacing"] = std::sqrt(scene.light.Area()/count);
-    const auto patch = scene.light.Patch(count);
-    program_["patchU"] = patch[0];
-    program_["patchV"] = patch[1];
+    return count;
+}
+
+void Renderer::BindLight(cy::GLSLProgram& program, const Scene& scene, const CameraFrame& frame, int shadowPoints)
+{
+    program.Bind();
+    ltcMatrix_.Bind(0);
+    ltcAmplitude_.Bind(1);
+    ltcSchlick_.Bind(8);
+    program["cameraPos"] = frame.position;
+    program["lightIntensity"] = scene.light.Intensity();
+    program["lightColor"] = scene.light.color;
+    program["usePbr"] = int(!scene.floor.legacy);
+    program["useFresnel"] = int(scene.floor.fresnel);
+    program["refineReflection"] = int(scene.floor.refine);
+    program["ambient"] = scene.floor.ambient;
+    program["diffuseColor"] = scene.floor.diffuse;
+    program["specularColor"] = scene.floor.specular;
+
+    program["shadowPoints"] = shadowPoints;
+    if (!shadowPoints) return;
+    shadowMaps_.BindTexture(9,10);
+    program["shadowBias"] = scene.shadow.bias;
+    program["pointSpacing"] = std::sqrt(scene.light.Area()/shadowPoints);
+    const auto patch = scene.light.Patch(shadowPoints);
+    program["patchU"] = patch[0];
+    program["patchV"] = patch[1];
+    const auto middle = scene.light.Center();
     float reach = 0;
     for (const auto& view : drawn_.views) reach = (std::max)(reach,(view.eye-middle).Length());
-    program_["lightSphere"] = cy::Vec4f(middle,reach);
+    program["lightSphere"] = cy::Vec4f(middle,reach);
     // Wider than the depth maps, which already leave a margin of two percent.
-    program_["modelSphere"] = cy::Vec4f(pose.center,1.05f*radius);
-    return count;
+    program["modelSphere"] = cy::Vec4f(drawn_.pose.center,1.05f*scene.model->Radius()*scene.modelScale);
+}
+
+void Renderer::DrawSurfaces(cy::GLSLProgram& program, const Scene& scene, const CameraFrame& frame)
+{
+    program.Bind();
+    program["mvp"] = frame.viewProjection;
+    program["cameraPos"] = frame.position;
+    program["drawModel"] = 0;
+    program["roughness"] = scene.floor.Roughness();
+    BindFloor(program,scene.floor);
+    floor_.Draw();
+    if (!scene.model) return;
+
+    program["drawModel"] = 1;
+    const auto pose = scene.ModelPose();
+    program["modelPosition"] = pose.translation;
+    program["modelRotation"] = pose.rotation;
+    program["modelScale"] = scene.modelScale;
+    program["baseTint"] = scene.modelTint;
+    program["roughness"] = scene.modelRoughness;
+    scene.model->Draw();
 }
 
 void Renderer::Render(const Scene& scene, const Camera& camera, int width, int height, Pick* pick)
@@ -196,55 +252,53 @@ void Renderer::Render(const Scene& scene, const Camera& camera, int width, int h
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, draw);
         glBindFramebuffer(GL_READ_FRAMEBUFFER, read);
     };
-    if (!hdr_.Resize(width, height)) {
+    if (!hdr_.Resize(width, height) ||
+        (scene.deferred && !gbuffer_.Resize(width, height, hdr_.Color(), hdr_.Depth()))) {
         restore();
-        throw std::runtime_error("Cannot allocate the HDR scene buffer.");
+        throw std::runtime_error("Cannot allocate the scene buffers.");
     }
     int shadowPoints;
     try { shadowPoints = DrawShadowMaps(scene); }
     catch (...) { restore(); throw; }
-    hdr_.Bind();
-    glViewport(0, 0, width, height);
-    glClearColor(0, 0, 0, 1);
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-    glEnable(GL_DEPTH_TEST);
-
     const auto frame = camera.Frame(static_cast<float>(width) / height);
-    program_.Bind();
-    ltcMatrix_.Bind(0);
-    ltcAmplitude_.Bind(1);
-    ltcSchlick_.Bind(8);
-    if (shadowPoints) shadowMaps_.BindTexture(9,10);
-    program_["shadowPoints"] = shadowPoints;
-    program_["mvp"] = frame.viewProjection;
-    program_["cameraPos"] = frame.position;
-    program_["lightIntensity"] = scene.light.Intensity();
-    program_["lightColor"] = scene.light.color;
     UpdatePanel(scene.light);
+    glViewport(0, 0, width, height);
+    glEnable(GL_DEPTH_TEST);
+    if (scene.deferred) {
+        // First pass: what is visible. Hidden surfaces never reach the light.
+        gbuffer_.BindSurfaces();
+        glClearColor(0, 0, 0, 0);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        glEnable(GL_FRAMEBUFFER_SRGB); // Only the base color has an sRGB format.
+        DrawSurfaces(surfaces_, scene, frame);
+        glDisable(GL_FRAMEBUFFER_SRGB);
 
-    program_["drawEmitter"] = 0;
-    program_["drawModel"] = 0;
-    program_["roughness"] = scene.floor.Roughness();
-    program_["diffuseColor"] = scene.floor.diffuse;
-    program_["specularColor"] = scene.floor.specular;
-    BindFloor(scene.floor);
-    floor_.Draw();
-
-    if (scene.model) {
-        program_["drawModel"] = 1;
-        const auto pose=scene.ModelPose();
-        program_["modelPosition"] = pose.translation;
-        program_["modelRotation"] = pose.rotation;
-        program_["modelScale"] = scene.modelScale;
-        program_["usePbr"] = 1;
-        program_["useFresnel"] = 1;
-        program_["refineReflection"] = 1;
-        program_["baseTint"] = scene.modelTint;
-        program_["roughness"] = scene.modelRoughness;
-        scene.model->Draw();
-        program_["drawModel"] = 0;
+        // Second pass: one triangle over the screen lights every pixel once.
+        gbuffer_.BindLight();
+        glDisable(GL_DEPTH_TEST);
+        BindLight(lighting_, scene, frame, shadowPoints);
+        gbuffer_.BindTextures(GBufferUnit);
+        lighting_["view"] = frame.view;
+        lighting_["clipPlanes"] = cy::Vec2f(Camera::Near, Camera::Far);
+        lighting_["halfView"] = cy::Vec2f(1.f/frame.projection.cell[0], 1.f/frame.projection.cell[5]);
+        fullScreen_.Draw();
+        glEnable(GL_DEPTH_TEST);
+        hdr_.Bind(); // Same color and depth, so the emitter is hidden correctly.
+    } else {
+        hdr_.Bind();
+        glClearColor(0, 0, 0, 1);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        BindLight(program_, scene, frame, shadowPoints);
+        program_["drawEmitter"] = 0;
+        DrawSurfaces(program_, scene, frame);
     }
 
+    // The light itself needs no lighting.
+    program_.Bind();
+    program_["mvp"] = frame.viewProjection;
+    program_["lightIntensity"] = scene.light.Intensity();
+    program_["lightColor"] = scene.light.color;
+    program_["drawModel"] = 0;
     program_["drawEmitter"] = 1;
     panel_.Draw();
 

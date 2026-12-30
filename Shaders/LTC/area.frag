@@ -21,15 +21,7 @@ void main()
     }
 
     vec3 P = vWorldPos;
-    vec3 N = vec3(0.0, 1.0, 0.0);
-    if (drawModel) {
-        // Orient the entire visible face consistently. Flipping a smooth
-        // normal per pixel produces bright seams at grazing angles.
-        vec3 face = normalize(cross(dFdx(P), dFdy(P)));
-        N = dot(vNormal, vNormal) > 1e-10 ? normalize(vNormal) : face;
-        if (dot(face, N) < 0.0) N = -N;
-        if (dot(cameraPos - P, N) <= 0.0) N = face;
-    }
+    vec3 N = drawModel ? ModelNormal(P, vNormal, cameraPos) : vec3(0.0, 1.0, 0.0);
     // HDR alpha is a surface tag, never opacity. Both receiving surfaces
     // stay above the display shader's 0.5 dithering threshold.
     float surfaceTag = drawModel ? 2.0 : 1.0;

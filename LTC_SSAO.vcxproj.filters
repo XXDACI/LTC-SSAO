@@ -48,6 +48,8 @@
     <ClInclude Include="Graphics\Mesh.h"><Filter>Graphics</Filter></ClInclude>
     <ClCompile Include="Graphics\ShadowMaps.cpp"><Filter>Graphics</Filter></ClCompile>
     <ClInclude Include="Graphics\ShadowMaps.h"><Filter>Graphics</Filter></ClInclude>
+    <ClCompile Include="Graphics\GBuffer.cpp"><Filter>Graphics</Filter></ClCompile>
+    <ClInclude Include="Graphics\GBuffer.h"><Filter>Graphics</Filter></ClInclude>
     <ClCompile Include="Graphics\ViewportTarget.cpp"><Filter>Graphics</Filter></ClCompile>
     <ClInclude Include="Graphics\ViewportTarget.h"><Filter>Graphics</Filter></ClInclude>
     <ClCompile Include="Graphics\Texture.cpp"><Filter>Graphics</Filter></ClCompile>
@@ -77,6 +79,9 @@
     <None Include="Shaders\LTC\material.glsl"><Filter>Shaders\LTC</Filter></None>
     <None Include="Shaders\LTC\shadow.glsl"><Filter>Shaders\LTC</Filter></None>
     <None Include="Shaders\LTC\light.glsl"><Filter>Shaders\LTC</Filter></None>
+    <None Include="Shaders\LTC\gbuffer.glsl"><Filter>Shaders\LTC</Filter></None>
+    <None Include="Shaders\LTC\gbuffer.frag"><Filter>Shaders\LTC</Filter></None>
+    <None Include="Shaders\LTC\deferred.frag"><Filter>Shaders\LTC</Filter></None>
     <None Include="Shaders\Shadow\depth.vert"><Filter>Shaders</Filter></None>
     <None Include="Shaders\Shadow\depth.frag"><Filter>Shaders</Filter></None>
     <None Include="Tests\FrameCheck.cpp"><Filter>Tests</Filter></None>

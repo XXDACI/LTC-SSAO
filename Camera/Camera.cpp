@@ -71,6 +71,6 @@ void Camera::Move(float forward, float right, float up, float seconds)
 CameraFrame Camera::Frame(float aspect) const
 {
     const auto view = cy::Matrix4f::View(position_, target_, cy::Vec3f(0, 1, 0));
-    const auto projection = cy::Matrix4f::Perspective(fov_ * radians, aspect, 0.1f, 1000.0f);
+    const auto projection = cy::Matrix4f::Perspective(fov_ * radians, aspect, Near, Far);
     return {position_, projection * view, view, projection};
 }

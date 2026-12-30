@@ -26,6 +26,8 @@ struct ShadowSettings {
 };
 
 struct Scene {
+    // true = store the surfaces first, then light each pixel once. false = light while drawing.
+    bool deferred = true;
     AreaLight light;
     Material floor;
     PostSettings post;

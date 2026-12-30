@@ -505,6 +505,7 @@ void ControlPanel::Layout(Scene& scene, Camera& camera)
             ImGui::MenuItem("Frame time", nullptr, &showTiming_);
             if (ImGui::MenuItem("Reset layout", "F2")) ResetLayout();
             if (ImGui::MenuItem("Reset panel order")) order_.Reset();
+            ImGui::MenuItem("Deferred rendering", nullptr, &scene.deferred);
             ImGui::MenuItem("Dithering", nullptr, &scene.post.dithering);
             ImGui::EndMenu();
         }

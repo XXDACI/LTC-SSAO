@@ -8,6 +8,7 @@ struct CameraFrame {
 
 class Camera {
 public:
+    static constexpr float Near = 0.1f, Far = 1000.0f;
     static constexpr float MaxPitch = 89.0f, MinRadius = 2.0f, MaxRadius = 30.0f;
     static constexpr float MinSpeed = 0.1f, MaxSpeed = 100.0f;
     static constexpr float MinFov = 30.0f, MaxFov = 100.0f;
