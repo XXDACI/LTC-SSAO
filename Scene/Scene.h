@@ -15,10 +15,18 @@ struct PostSettings {
     bool dithering = true;
 };
 
+// Phase 19, first step: one depth map seen from the center of the light.
+struct ShadowSettings {
+    static constexpr float MaxBias = 10;
+    bool enabled = true;
+    float bias = 2; // In shadow map texels, so it follows the model size.
+};
+
 struct Scene {
     AreaLight light;
     Material floor;
     PostSettings post;
+    ShadowSettings shadow;
     std::shared_ptr<const Model> model;
     inline static const cy::Vec3f ModelStart{0.f,0.f,2.f};
     inline static const cy::Vec3f BuiltinStart{0.f,0.f,2.5f};

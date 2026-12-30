@@ -618,6 +618,21 @@ void ControlPanel::Controls(Scene& scene, Camera& camera)
         }
         ImGui::Spacing();
         Presets(scene, camera);
+        ImGui::Spacing();
+        if (SectionHeader("7.  Shadows", IM_COL32(78, 86, 100, 255))) {
+            ImGui::PushID("Shadows");
+            auto& shadow = scene.shadow;
+            ImGui::Checkbox("Enable shadows", &shadow.enabled);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("One depth map from the center of the light. Hard edges.");
+            ImGui::BeginDisabled(!shadow.enabled);
+            Slider("Bias", shadow.bias, 0, ShadowSettings::MaxBias);
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                ImGui::SetTooltip("In shadow map texels. Too low: stripes on the model.\nToo high: thin shadows disappear.");
+            ImGui::EndDisabled();
+            if (ImGui::Button("Reset shadows")) shadow = {};
+            ImGui::PopID();
+        }
         ImGui::PopItemWidth();
         ImGui::Spacing();
         ImGui::TextDisabled("Ctrl + click to enter a value");

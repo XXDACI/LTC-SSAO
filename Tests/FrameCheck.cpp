@@ -704,6 +704,214 @@ Connections: {
     std::cout<<"Model CPU, Unicode load, rollback, lighting and lifetime checks passed."<<std::endl;
 }
 
+// Phase 19, first step. The hard shadow is checked against plane geometry and
+// against rays traced on the CPU, neither of which uses the depth map.
+void CheckShadows()
+{
+    constexpr int W=960, H=540;
+    Renderer renderer;
+    Require(renderer.Initialize(),"shadow renderer");
+    Camera camera;
+    Scene scene;
+    CommandParser parser("framecheck-presets");
+    auto run=[&](const std::string& line) {
+        auto result=parser.Execute(line,camera,scene);
+        if (result.starts_with("[ERROR]")) throw std::runtime_error(result);
+        return result;
+    };
+    auto shot=[&](const char* file=nullptr) {
+        renderer.Render(scene,camera,W,H);
+        auto pixels=ReadFrame();
+        if (file) {
+            std::ofstream out(file,std::ios::binary);
+            out.write(reinterpret_cast<const char*>(pixels.data()),pixels.size());
+        }
+        return pixels;
+    };
+    auto pair=[&](Pixels& on, Pixels& off) {
+        scene.shadow.enabled=true;
+        on=shot();
+        scene.shadow.enabled=false;
+        off=shot();
+        scene.shadow.enabled=true;
+    };
+    Pixels on,off;
+    pair(on,off);
+    Require(on==off,"shadows changed an empty scene");
+
+    // A thin upright board, one unit wide and high, at z = 2.5.
+    std::ofstream("framecheck-presets/board.obj")
+        << "v 0 0 0\nv 2 0 0\nv 2 2 0\nv 0 2 0\ns off\nf 1 2 3 4\n";
+    run("model.load framecheck-presets/board.obj");
+    run("model.scale 0.5");
+    run("model.position 0 0 2.5");
+    camera.SetOrbit(0,80,12);
+    camera.SetTarget({0,0,4});
+    // 0 = shadow, 1 = same light as without shadows, -1 = on the edge.
+    auto at=[&](float x, float z) {
+        const auto clip=camera.Frame(float(W)/H).viewProjection*cy::Vec4f(x,0,z,1);
+        const int px=int((clip.x/clip.w*.5f+.5f)*W), py=int((clip.y/clip.w*.5f+.5f)*H);
+        Require(px>=0 && px<W && py>=0 && py<H,"shadow probe outside view");
+        const size_t i=4*(size_t(W)*py+px);
+        Require(off[i]>8,"probe needs light");
+        return on[i]==0 ? 0 : on[i]==off[i] ? 1 : -1;
+    };
+    // Similar triangles: the light center is 5 behind the board and 2.5 high.
+    // The top edge lands at z = 2.5 + 5 * 1 / (2.5 - 1) = 5.83.
+    auto checkBoard=[&](const char* what) {
+        pair(on,off);
+        const float lx=scene.light.Center().x;
+        const auto project=[&](float x, float z) { return lx+(x-lx)*(z+2.5f)/5.f; };
+        for (float z : {2.6f,3.f,4.f,5.f,5.75f})
+            for (float x : {-.45f,0.f,.45f})
+                Require(at(project(x,z),z)==0,what);
+        for (float x : {-.4f,0.f,.4f}) Require(at(project(x,5.92f),5.92f)==1,what);
+        for (float z : {3.f,4.f,5.f})
+            for (float x : {-.56f,.56f}) Require(at(project(x,z),z)==1,what);
+        Require(at(0,1.8f)==1,what); // In front of the board.
+    };
+    checkBoard("board shadow edge");
+    scene.light.Seek(.25);
+    camera.SetTarget({-2,0,4});
+    checkBoard("shadow follows the light");
+    scene.light.Seek(0);
+    camera.SetTarget({0,0,4});
+    for (int i=0;i<int(std::size(AreaLight::Names));++i) {
+        scene.light.SetShape(AreaLight::Shape(i));
+        checkBoard(AreaLight::Names[i]);
+    }
+    scene.light={};
+    scene.light.SetSize(4,1.5f);
+    scene.light.roll=30;
+    checkBoard("light size and roll keep the center shadow");
+    scene.light={};
+    run("model.position 1.5 0 2.5");
+    pair(on,off);
+    Require(at(1.5f*1.5f,5)==0 && at(0,5)==1,"shadow follows the model");
+    run("model.clear");
+    pair(on,off);
+    Require(on==off,"shadow left behind after clearing");
+
+    // Self shadowing and curved outlines against brute-force rays.
+    auto compare=[&](const char* path, const std::string& scale, float phase, float bias) {
+        scene={};
+        run(std::string("model.load ")+path);
+        run("model.scale "+scale);
+        run("model.rotation 0 35 0");
+        scene.light.Seek(phase);
+        scene.light.SetIntensity(10);
+        scene.post.exposure=3;
+        scene.shadow.bias=bias;
+        const float size=scene.modelScale;
+        camera=Camera{};
+        camera.SetFov(35);
+        camera.SetOrbit(105,30,(std::max)(2.f,4.5f*size));
+        const auto pose=scene.ModelPose();
+        camera.SetTarget(pose.center);
+        pair(on,off);
+        const auto mesh=ReadObj(path);
+        std::vector<cy::Vec3f> p;
+        for (auto k:mesh.indices) p.push_back(pose.rotation*(mesh.vertices[k].position*size)+pose.translation);
+        const float radius=scene.model->Radius()*size;
+        const auto trace=[&](const cy::Vec3f& o, const cy::Vec3f& d, float limit, bool any, cy::Vec3f& n) {
+            const auto c=pose.center-o;
+            const float along=c.Dot(d);
+            if ((c-d*along).Length()>radius*1.001f) return limit;
+            for (size_t i=0;i<p.size();i+=3) {
+                const auto e=p[i+1]-p[i], f=p[i+2]-p[i], h=d.Cross(f);
+                const float det=e.Dot(h);
+                if (std::abs(det)<1e-14f) continue;
+                const auto s=o-p[i];
+                const float u=s.Dot(h)/det;
+                if (u<0 || u>1) continue;
+                const auto q=s.Cross(e);
+                const float v=d.Dot(q)/det, t=f.Dot(q)/det;
+                if (v<0 || u+v>1 || t<=0 || t>=limit) continue;
+                limit=t;
+                n=e.Cross(f);
+                if (any) return limit;
+            }
+            return limit;
+        };
+        const auto frame=camera.Frame(float(W)/H);
+        const auto inverse=frame.viewProjection.GetInverse();
+        const auto eye=camera.Position(), lamp=scene.light.Center();
+        int body=0, floor=0, shade=0, wrong=0, wrongBody=0;
+        for (int y=6;y<H;y+=13) for (int x=6;x<W;x+=13) {
+            const size_t i=4*(size_t(W)*y+x);
+            if (off[i]<6 || (on[i]!=0 && on[i]!=off[i])) continue; // Unlit or filtered edge.
+            const auto far4=inverse*cy::Vec4f(2*(x+.5f)/W-1,2*(y+.5f)/H-1,1,1);
+            const auto d=(cy::Vec3f(far4.x,far4.y,far4.z)/far4.w-eye).GetNormalized();
+            cy::Vec3f n(0,1,0);
+            const float ground=d.y<0 ? -eye.y/d.y : 1e9f;
+            const float t=trace(eye,d,ground,false,n);
+            if (t>1e8f) continue;
+            if (d.z<0 && (lamp.z-eye.z)/d.z<t) continue; // The panel may be in front.
+            if (n.Dot(d)>0) n=-n;
+            const auto hit=eye+d*t+n.GetNormalized()*(2e-3f*size);
+            const auto to=lamp-hit;
+            cy::Vec3f unused;
+            const float distance=to.Length();
+            const bool blocked=trace(hit,to/distance,distance,true,unused)<distance;
+            const bool bad=blocked!=(on[i]==0);
+            (t<ground ? body : floor)++;
+            shade+=blocked;
+            wrong+=bad;
+            wrongBody+=bad && t<ground;
+        }
+        const int total=body+floor;
+        std::cout<<"Shadow rays "<<path<<" x"<<scale<<" phase "<<phase<<" bias "<<bias<<": "<<total
+                 <<" probes, "<<body<<" on model, "<<shade<<" blocked, "<<wrong<<" differ ("
+                 <<wrongBody<<" on model)"<<std::endl;
+        Require(body>40 && floor>200 && shade>30,"shadow ray coverage");
+        return float(wrong)/total;
+    };
+    const auto teapot=Model::Presets[1].path, torus=Model::Presets[2].path;
+    Require(compare(teapot,"1",0,2)<.01f,"teapot shadow");
+    Require(compare(teapot,"1",.25f,2)<.01f,"teapot shadow, side light");
+    Require(compare(torus,"1",.84f,2)<.01f,"torus shadow");
+    Require(compare(torus,"0.25",0,2)<.02f,"small torus shadow");
+
+    // Pictures for the documentation.
+    scene={};
+    run(std::string("model.load ")+teapot);
+    camera=Camera{};
+    camera.SetFov(50);
+    camera.SetOrbit(41,27,8);
+    camera.SetTarget({0,.4f,3.2f});
+    scene.light.SetIntensity(6);
+    run("shadow.enabled off"); shot("shadow-off.rgba");
+    run("shadow.reset"); shot("shadow-on.rgba");
+    scene.light.Seek(.15); shot("shadow-right.rgba");
+    scene.light.Seek(.85); shot("shadow-left.rgba");
+    scene.light.Seek(0);
+    camera.SetOrbit(120,25,3.2f);
+    camera.SetTarget({0,.5f,2.5f});
+    run("shadow.enabled off"); shot("self-off.rgba");
+    run("shadow.enabled on"); shot("self-on.rgba");
+    run("shadow.bias 0"); shot("self-acne.rgba");
+
+    // The light may be inside the model, or the scale beyond any depth range.
+    for (float scale : {5.f,50.f,1e6f,1e15f,1.5e19f}) {
+        run("model.scale "+std::to_string(scale));
+        shot();
+    }
+    for (auto bad : {"shadow.bias -1","shadow.bias 11","shadow.bias nan","shadow.enabled maybe"})
+        Require(parser.Execute(bad,camera,scene).starts_with("[ERROR]") && scene.shadow.bias==0,"bad shadow command");
+    run("shadow.enabled off");
+    run("shadow.bias 3.5");
+    run("save shadow");
+    run("shadow.reset");
+    Require(scene.shadow.enabled && scene.shadow.bias==2,"shadow defaults");
+    run("load shadow");
+    Require(!scene.shadow.enabled && scene.shadow.bias==3.5f,"shadow preset");
+    run("light.reset");
+    run("material.reset");
+    run("post.reset");
+    Require(!scene.shadow.enabled && scene.shadow.bias==3.5f,"other resets changed shadows");
+    std::cout<<"Shadow edges, shapes, rays, presets and limits passed."<<std::endl;
+}
+
 void CheckPostProcessing()
 {
     constexpr int w = 960, h = 540;
@@ -723,7 +931,7 @@ void CheckPostProcessing()
     Require(cmd("save display").starts_with("[SAVED]"), "save test scene");
     cmd("post.reset");
     Require(cmd("load display").starts_with("[LOADED]") && !scene.post.dithering && cmd("post.info")==saved,
-            "LTC10 preset preserves display");
+            "preset preserves display");
     scene = {};
     camera = {};
     scene.post.dithering = false;
@@ -1121,10 +1329,20 @@ void CheckFloors()
     run("save floor");
     run("reset");
     run("load floor");
-    Require(original==shot() && info==run("info"),"LTC10 preset round trip");
+    Require(original==shot() && info==run("info"),"LTC11 preset round trip");
     std::ifstream current("framecheck-presets/ltc-floor.txt");
     std::string body((std::istreambuf_iterator<char>(current)), {});
-    Require(body.starts_with("LTC10\n"),"LTC10 format");
+    Require(body.starts_with("LTC11\n"),"LTC11 format");
+    body.resize(body.rfind('\n',body.size()-2)+1);
+    std::ofstream("framecheck-presets/ltc-badshadow.txt") << body << "1 10.5\n";
+    Require(parser.Execute("load badshadow",camera,scene).starts_with("[ERROR]") &&
+            run("info")==info,"bad shadow bias must not change scene");
+    body.replace(0,5,"LTC10");
+    std::ofstream("framecheck-presets/ltc-old10.txt") << body;
+    run("shadow.enabled off");
+    run("load old10");
+    Require(!scene.shadow.enabled && shot()==original,"LTC10 keeps the current shadow setting");
+    run("shadow.reset");
     body.resize(body.rfind('\n',body.size()-2)+1);
     std::ofstream("framecheck-presets/ltc-badpost.txt") << body << "6 aces 0\n";
     Require(parser.Execute("load badpost",camera,scene).starts_with("[ERROR]") &&
@@ -1205,7 +1423,7 @@ void CheckFloors()
     Require(shot()==original,"clear metallic restores scalar");
     fs::remove(custom);
     Require(run("load imported").find("[WARN]")!=std::string::npos && original==shot(),"missing custom fallback");
-    std::cout << "PBR, maps, normal, POM, Fresnel, refinement, albedo gain, shapes, LTC4/5/6/7/8/9/10, Unicode and fallback checks passed." << std::endl;
+    std::cout << "PBR, maps, normal, POM, Fresnel, refinement, albedo gain, shapes, LTC4/5/6/7/8/9/10/11, Unicode and fallback checks passed." << std::endl;
 }
 
 void CheckPanel()
@@ -1581,7 +1799,7 @@ void CheckPanel()
     // Show all category colors together without changing the saved editor layout.
     auto* categories = window("Control Panel");
     for (const char* label : {"1.  Camera", "2.  Area Light", "3.  Floor Material",
-                              "4.  Model", "5.  Post Processing", "6.  Presets"})
+                              "4.  Model", "5.  Post Processing", "6.  Presets", "7.  Shadows"})
         categories->StateStorage.SetInt(categories->GetID(label), 0);
     ImGui::GetIO().AddMousePosEvent(750,350);
     for (int i=0; i<4; ++i) paint();
@@ -1610,6 +1828,21 @@ void CheckPanel()
         Require(camera.Position()==eyeBefore,"picker moved camera");
     }
     std::cout<<"Model selector interaction passed."<<std::endl;
+    categories->StateStorage.SetInt(categories->GetID("7.  Shadows"), 1);
+    for (int i=0;i<3;++i) paint();
+    ImGui::SetScrollY(categories,categories->ScrollMax.y);
+    for (int i=0;i<3;++i) paint();
+    capture("shadow-panel.rgba");
+    auto pressShadow=[&](const char* name) {
+        ImGui::ActivateItemByID(ImHashStr(name,0,categories->GetID("Shadows")));
+        paint(); paint();
+    };
+    pressShadow("Enable shadows");
+    Require(!scene.shadow.enabled,"shadow checkbox");
+    pressShadow("Reset shadows");
+    Require(scene.shadow.enabled && scene.model,"reset shadows");
+    categories->StateStorage.SetInt(categories->GetID("7.  Shadows"), 0);
+    for (int i=0;i<3;++i) paint();
     ImGui::SetScrollY(categories,categories->ScrollMax.y);
     for (int i=0;i<4;++i) paint();
     auto activate=[&](const char* name) {
@@ -1844,6 +2077,7 @@ int main(int argc, char** argv)
         CheckSweepFrames();
         CheckFloors();
         CheckModel();
+        CheckShadows();
         CheckPostProcessing();
         CheckPanel();
         std::cout << "Controls and frame checks passed." << std::endl;

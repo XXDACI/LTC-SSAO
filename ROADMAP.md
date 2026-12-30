@@ -24,7 +24,7 @@
 | 16 | Monte Carlo 参考渲染 | 待开发 |
 | 17 | GPU 性能分析 | 待开发 |
 | 18 | 多面光源 | 待开发 |
-| 19 | 面光源软阴影 | 待开发 |
+| 19 | [面光源阴影](#phase-19) | 第一步硬阴影已完成，软阴影待定 |
 
 ## Phase 5
 
@@ -57,7 +57,7 @@
 ## Phase 8
 
 - [x] **HDR 与后处理**。灯板和地板写入线性 RGBA16F，由独立全屏 pass 完成曝光、色调映射和 Gamma 2.2 编码，最后输出 SDR 8-bit。
-- [x] **面板与预设**。Exposure、Reinhard / ACES fit / Linear、Reset post、LTC10 保存及 LTC1–9 回读。[面板](Docs/Phase8/panel.png) · [同机位木地板对照](Docs/Phase8/tones.png)
+- [x] **面板与预设**。Exposure、Reinhard / ACES fit / Linear、Reset post、LTC10 起保存，LTC1–9 回读。[面板](Docs/Phase8/panel.png) · [同机位木地板对照](Docs/Phase8/tones.png)
 - [x] **消除地板反光暗部的可见色带（Color Banding）**。默认开启静态 IGN，配合三角分布和原生 DPI 渲染。[同灰段复测](Docs/Phase8/revision.png)从初版最长 62 像素降到 10 像素。在 View 或 Debug Log 输入命令切换。同机位 8×8 块均值的平均绝对误差由 0.16248 降至 0.02071 级。连续静帧一致，未照亮区域保持黑色。显示设备与压缩链路仍可能引入色带。[放大对比](Docs/Phase8/compare.png)
 
 ## Phase 9
@@ -70,7 +70,7 @@
 
 - [x] 成功加载或替换后，底面中心落在 (0, 0, 2)。普通导入保留场景设置，示例使用侧后方的灯。加载和清除保留相机全部设置。
 - [x] [Scene → Focus model 与 model.view](Docs/Phase9/focus.png) 单独取景，保留用户视野、速度、模式与鼠标设置。相机启动和重置速度为 20。
-- [x] 通过自定义机位、替换、清除、30° 窄视野、菜单输入与 GPU 画面对照。模型管理和变换已在 Phase 10、11 完成。[当前没有地面投影](Docs/Phase9/shadow.png)，面光源软阴影仍为 Phase 19。
+- [x] 通过自定义机位、替换、清除、30° 窄视野、菜单输入与 GPU 画面对照。模型管理和变换已在 Phase 10、11 完成。[当时没有地面投影](Docs/Phase9/shadow.png)，已在 [Phase 19 第一步](#phase-19)补上硬阴影。
 
 ## Phase 11.1
 
@@ -93,3 +93,8 @@
 - [ ] 11.1.12 Selection Outline（推迟）
 - [ ] 11.1.13 Undo / Redo（推迟）
 - [ ] 11.1.14 隐藏操作工具的展示模式（推迟）
+
+## Phase 19
+
+- [x] 第一步，硬阴影。从灯的中心画一张深度图，影子落在地板和模型自己身上。含面板开关、Bias、Reset、Debug Log 命令和 LTC11 预设。[操作指南](README.md#phase-19-第一步--模型的影子) · [实测图](Docs/Phase19/shadow.png)
+- [ ] 软阴影，影子随灯的大小变软（方案待用户确认）

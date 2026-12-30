@@ -47,6 +47,8 @@ public:
     void Draw() const;
     std::string Info() const;
     float Height() const { return dimensions_.y; }
+    // Bounding sphere around Pose::center, before scaling.
+    float Radius() const { return dimensions_.Length()*.5f; }
 
 private:
     Model() = default;

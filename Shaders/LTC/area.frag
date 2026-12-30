@@ -33,6 +33,26 @@ uniform float albedoGain;
 uniform float metallic, dielectricF0, ambient, normalStrength, heightScale;
 uniform vec2 tileUV, offsetUV;
 
+// Depth of the model as seen from the center of the light.
+uniform bool useShadow;
+uniform sampler2DShadow shadowMap;
+uniform mat4 lightMatrix;
+uniform float shadowOffset;
+
+// 1 = the center of the light is visible from P, 0 = the model is in the way.
+float Visibility(vec3 P, vec3 face)
+{
+    if (!useShadow) return 1.0;
+    float range = (lightMatrix * vec4(P, 1.0)).w;
+    if (range <= 0.0) return 1.0;
+    // Lift the point off its own surface by a few texels, measured at its distance.
+    vec4 q = lightMatrix * vec4(P + face * (shadowOffset * range), 1.0);
+    vec3 uv = q.xyz / q.w * 0.5 + 0.5;
+    // The map covers the whole model. Nothing outside it can block the light.
+    if (any(lessThan(uv.xy, vec2(0.0))) || any(greaterThan(uv.xy, vec2(1.0)))) return 1.0;
+    return textureLod(shadowMap, vec3(uv.xy, min(uv.z, 1.0)), 0.0);
+}
+
 bool mapped(int bit) { return (mapMask & bit) != 0; }
 
 // WIC rows start at the top. UV increases towards +X and +Z in world space.
@@ -212,10 +232,11 @@ void main()
 
     vec3 P = vWorldPos;
     vec3 N = vec3(0.0, 1.0, 0.0);
+    vec3 face = N;
     if (drawModel) {
         // Orient the entire visible face consistently. Flipping a smooth
         // normal per pixel produces bright seams at grazing angles.
-        vec3 face = normalize(cross(dFdx(P), dFdy(P)));
+        face = normalize(cross(dFdx(P), dFdy(P)));
         N = dot(vNormal, vNormal) > 1e-10 ? normalize(vNormal) : face;
         if (dot(face, N) < 0.0) N = -N;
         if (dot(cameraPos - P, N) <= 0.0) N = face;
@@ -300,6 +321,8 @@ void main()
     vec2 terms = LTC_Evaluate(N, V, P, unpackLtc(t), extra, weight, schlick);
     // R = original amplitude, G = Schlick-weighted amplitude on the same grid.
     vec2 amp = texture(ltc_mag, uv).rg;
+    // LTC assumes nothing blocks the light. Ambient fill keeps its own path.
+    vec3 direct = emission * Visibility(P, face);
     vec3 col;
     if (usePbr && useFresnel) {
         vec3 kS = clamp(f0 * amp.r + (1.0 - f0) * amp.g, 0.0, 1.0);
@@ -314,10 +337,10 @@ void main()
             energy = f0 * amp.r * mass + tail;
         }
         vec3 kD = diffuse * (1.0 - energy);
-        col = emission * (kD * terms.x + spec) + kD * indirect;
+        col = direct * (kD * terms.x + spec) + kD * indirect;
     } else {
         float spec = terms.y * amp.r;
-        col = emission * (diffuse * terms.x + f0 * spec) + diffuse * indirect;
+        col = direct * (diffuse * terms.x + f0 * spec) + diffuse * indirect;
     }
 
     FragColor = vec4(col, surfaceTag);

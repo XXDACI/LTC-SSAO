@@ -1,6 +1,36 @@
 #include "Renderer.h"
 #include "Model/Model.h"
+#include <cmath>
 #include <stdexcept>
+
+namespace {
+struct LightView {
+    cy::Matrix4f matrix;
+    float texel; // World size of one texel at distance one.
+};
+
+// Aim a camera at the occluder from any point on the light. Only the model
+// casts shadows, so a tight frustum spends every texel on it.
+LightView ViewFrom(const cy::Vec3f& eye, const cy::Vec3f& facing,
+                   const cy::Vec3f& center, float radius, int size)
+{
+    auto forward = center - eye;
+    const float distance = forward.Length();
+    float slope = 4.f; // tan(76 degrees), used when the light is inside the model bounds.
+    if (distance > 1.05f*radius) {
+        const float s = radius/distance;
+        slope = 1.02f*s/std::sqrt(1.f-s*s);
+    } else {
+        forward = facing;
+    }
+    forward.Normalize();
+    const float farPlane = distance+radius;
+    const float nearPlane = (std::max)(distance-radius, 1e-4f*farPlane);
+    const cy::Vec3f up = std::abs(forward.y) > .99f ? cy::Vec3f(0,0,1) : cy::Vec3f(0,1,0);
+    return {cy::Matrix4f::PerspectiveTan(slope,1.f,nearPlane,farPlane) *
+            cy::Matrix4f::View(eye,eye+forward,up), 2.f*slope/size};
+}
+}
 
 bool Renderer::Initialize()
 {
@@ -10,6 +40,13 @@ bool Renderer::Initialize()
         !ltcSchlick_.LoadLtcDDS("Assets/LTC/ltc_schlick.dds", Texture::LtcTable::Matrix) ||
         !ltcAmplitude_.LoadLtcDDS("Assets/LTC/ltc_fresnel.dds", Texture::LtcTable::Amplitude))
         return false;
+
+    // Hardware depth comparison. Linear filtering blends four comparisons.
+    if (!depth_.BuildFiles("Shaders/Shadow/depth.vert", "Shaders/Shadow/depth.frag") ||
+        !shadowMap_.Initialize(true, ShadowSize, ShadowSize, GL_DEPTH_COMPONENT32F))
+        return false;
+    shadowMap_.BindTexture(9);
+    shadowMap_.SetTextureFilteringMode(GL_LINEAR, GL_LINEAR);
 
     if (!post_.BuildFiles("Shaders/Post/display.vert", "Shaders/Post/display.frag"))
         return false;
@@ -27,6 +64,7 @@ bool Renderer::Initialize()
     program_["ltc_mat"] = 0;
     program_["ltc_mag"] = 1;
     program_["ltc_schlick"] = 8;
+    program_["shadowMap"] = 9;
     program_["twoSided"] = 0;
     const char* samplers[]={"baseTex","normalTex","roughTex","metalTex","aoTex","heightTex"};
     for (int i=0; i<Material::Count; ++i) program_[samplers[i]] = 2+i;
@@ -97,6 +135,35 @@ void Renderer::BindFloor(const Material& m)
     program_["heightScale"] = m.pom ? m.heightScale : 0.f;
 }
 
+bool Renderer::DrawShadowMap(const Scene& scene)
+{
+    if (!scene.shadow.enabled || !scene.model) return false;
+    const auto pose = scene.ModelPose();
+    const auto corners = scene.light.GetCorners();
+    const auto eye = scene.light.Center();
+    const float radius = scene.model->Radius()*scene.modelScale;
+    if (!std::isfinite((pose.center-eye).Length()+radius)) return false;
+    // The outline is clockwise from the emitting side.
+    const auto facing = (corners[1]-eye).Cross(corners[0]-eye);
+    const auto view = ViewFrom(eye,facing,pose.center,radius,ShadowSize);
+
+    shadowMap_.Bind();
+    glEnable(GL_DEPTH_TEST);
+    glClear(GL_DEPTH_BUFFER_BIT);
+    depth_.Bind();
+    depth_["lightMatrix"] = view.matrix;
+    depth_["modelPosition"] = pose.translation;
+    depth_["modelRotation"] = pose.rotation;
+    depth_["modelScale"] = scene.modelScale;
+    scene.model->Draw();
+    shadowMap_.Unbind();
+
+    program_.Bind();
+    program_["lightMatrix"] = view.matrix;
+    program_["shadowOffset"] = scene.shadow.bias*view.texel;
+    return true;
+}
+
 void Renderer::Render(const Scene& scene, const Camera& camera, int width, int height, Pick* pick)
 {
     if (pick) pick->model = false;
@@ -113,6 +180,7 @@ void Renderer::Render(const Scene& scene, const Camera& camera, int width, int h
         restore();
         throw std::runtime_error("Cannot allocate the HDR scene buffer.");
     }
+    const bool shadows = DrawShadowMap(scene);
     hdr_.Bind();
     glViewport(0, 0, width, height);
     glClearColor(0, 0, 0, 1);
@@ -124,6 +192,8 @@ void Renderer::Render(const Scene& scene, const Camera& camera, int width, int h
     ltcMatrix_.Bind(0);
     ltcAmplitude_.Bind(1);
     ltcSchlick_.Bind(8);
+    shadowMap_.BindTexture(9);
+    program_["useShadow"] = int(shadows);
     program_["mvp"] = frame.viewProjection;
     program_["cameraPos"] = frame.position;
     program_["lightIntensity"] = scene.light.Intensity();

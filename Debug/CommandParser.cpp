@@ -32,6 +32,7 @@ constexpr Command commands[] = {
     {"model.view"}, {"model.color", "[r g b]", 3}, {"model.roughness", "[0.02..1]", 1},
     {"post.info"}, {"post.reset"}, {"post.exposure", "[-5..5]", 1},
     {"post.tone", "[reinhard|aces|linear]", 1}, {"post.dither", "[on|off]", 1},
+    {"shadow.info"}, {"shadow.reset"}, {"shadow.enabled", "[on|off]", 1}, {"shadow.bias", "[0..10]", 1},
     {"light.info"}, {"light.reset"}, {"light.demo"},
     {"light.shape","[rectangle|disk|ellipse|triangle|polygon|star]",1},
     {"light.radius","[0.1..5]",1}, {"light.inner","[star inner radius]",1},
@@ -164,7 +165,7 @@ void Save(const fs::path& path, const Camera& camera, const Scene& scene)
     fs::create_directories(path.parent_path());
     std::ofstream file(path);
     file << std::setprecision(std::numeric_limits<float>::max_digits10);
-    file << "LTC10\n" << scene.light.Width() << ' ' << scene.light.Height() << ' '
+    file << "LTC11\n" << scene.light.Width() << ' ' << scene.light.Height() << ' '
          << scene.light.Intensity() << ' ' << scene.floor.Roughness() << '\n'
          << camera.Yaw() << ' ' << camera.Pitch() << ' ' << camera.Radius() << '\n'
          << camera.Position().x << ' ' << camera.Position().y << ' ' << camera.Position().z
@@ -183,6 +184,7 @@ void Save(const fs::path& path, const Camera& camera, const Scene& scene)
          << l.yaw << ' ' << l.pitch << ' ' << l.roll << '\n';
     file << scene.post.exposure << ' ' << PostSettings::Keys[int(scene.post.tone)]
          << ' ' << scene.post.dithering << '\n';
+    file << scene.shadow.enabled << ' ' << scene.shadow.bias << '\n';
     file.close();
     if (!file) throw std::runtime_error("Could not write preset.");
 }
@@ -194,7 +196,7 @@ std::string Load(const fs::path& path, Camera& camera, Scene& scene)
     std::string tag;
     float w, h, intensity, roughness, yaw, pitch, radius;
     if (!(file >> tag >> w >> h >> intensity >> roughness >> yaw >> pitch >> radius)
-        || (tag != "LTC1" && tag != "LTC2" && tag != "LTC3" && tag != "LTC4" && tag != "LTC5" && tag != "LTC6" && tag != "LTC7" && tag != "LTC8" && tag != "LTC9" && tag != "LTC10"))
+        || (tag != "LTC1" && tag != "LTC2" && tag != "LTC3" && tag != "LTC4" && tag != "LTC5" && tag != "LTC6" && tag != "LTC7" && tag != "LTC8" && tag != "LTC9" && tag != "LTC10" && tag != "LTC11"))
         throw std::runtime_error("Invalid preset header.");
 
     Camera view;
@@ -209,7 +211,7 @@ std::string Load(const fs::path& path, Camera& camera, Scene& scene)
         view.SetSpeed(Checked(speed, Camera::MinSpeed, Camera::MaxSpeed));
     }
 
-    const bool hasShape = tag=="LTC9" || tag=="LTC10";
+    const bool hasShape = tag=="LTC9" || tag=="LTC10" || tag=="LTC11";
     const bool hasGain = tag=="LTC8" || hasShape;
     const bool hasRefine = tag=="LTC7" || hasGain;
     const bool hasFresnel = tag=="LTC6" || hasRefine;
@@ -279,15 +281,22 @@ std::string Load(const fs::path& path, Camera& camera, Scene& scene)
         Checked(l.innerRatio,AreaLight::MinInner,AreaLight::MaxInner);
         for (float angle : {l.yaw,l.pitch,l.roll}) Checked(angle,-180,180);
     }
-    if (tag=="LTC10") {
+    if (tag=="LTC10" || tag=="LTC11") {
         std::string tone;
         if (!(file >> next.post.exposure >> tone >> next.post.dithering))
             throw std::runtime_error("Invalid display settings.");
         Checked(next.post.exposure, PostSettings::MinEV, PostSettings::MaxEV);
         next.post.tone = ParseTone(tone);
     }
+    // Older files have no shadow settings. Keep the current ones.
+    next.shadow = scene.shadow;
+    if (tag=="LTC11") {
+        if (!(file >> next.shadow.enabled >> next.shadow.bias))
+            throw std::runtime_error("Invalid shadow settings.");
+        Checked(next.shadow.bias, 0, ShadowSettings::MaxBias);
+    }
     if (!(file >> std::ws).eof()) throw std::runtime_error("Invalid preset data.");
-    // LTC10 snapshots contain lights, floor, camera and post settings only.
+    // Snapshots never contain the model.
     next.model = scene.model;
     next.modelPosition = scene.modelPosition;
     next.modelRotation = scene.modelRotation;
@@ -435,6 +444,7 @@ std::string CommandParser::Execute(const std::string& line, Camera& camera, Scen
         } else if (name == "light.reset") light = {};
         else if (name == "light.rotation.reset") light.ResetRotation();
         else if (name == "post.reset") scene.post = {};
+        else if (name == "shadow.reset") scene.shadow = {};
         else if (name == "material.reset") floor.ResetParameters();
         else if (name == "camera.reset") camera = {};
         else if (name=="material.list") {
@@ -536,6 +546,9 @@ std::string CommandParser::Execute(const std::string& line, Camera& camera, Scen
             }
             else if (name == "light.intensity")
                 light.SetIntensity(Number(args[0], 0, AreaLight::MaxIntensity));
+            else if (name == "shadow.enabled") scene.shadow.enabled = Flag(args[0]);
+            else if (name == "shadow.bias")
+                scene.shadow.bias = Number(args[0], 0, ShadowSettings::MaxBias);
             else if (name == "post.dither") scene.post.dithering = Flag(args[0]);
             else if (name == "post.tone") scene.post.tone = ParseTone(args[0]);
             else if (name == "post.exposure")
@@ -603,9 +616,12 @@ std::string CommandParser::Execute(const std::string& line, Camera& camera, Scen
         camera.smoothing, camera.invertY);
     const auto postInfo = std::format("[POST] HDR RGBA16F | exposure={} EV tone={} dither={}",
         scene.post.exposure, PostSettings::Keys[int(scene.post.tone)], scene.post.dithering ? "on" : "off");
+    const auto shadowInfo = std::format("[SHADOW] enabled={} bias={} texels",
+        scene.shadow.enabled ? "on" : "off", scene.shadow.bias);
+    if (name.starts_with("shadow.")) return shadowInfo;
     if (name.starts_with("post.")) return postInfo;
     if (name.starts_with("light.")) return lightInfo;
     if (name.starts_with("material.")) return materialInfo;
     if (name.starts_with("camera.")) return cameraInfo;
-    return prefix + lightInfo + '\n' + materialInfo + '\n' + cameraInfo + '\n' + postInfo;
+    return prefix + lightInfo + '\n' + materialInfo + '\n' + cameraInfo + '\n' + postInfo + '\n' + shadowInfo;
 }

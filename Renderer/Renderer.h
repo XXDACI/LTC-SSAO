@@ -16,6 +16,7 @@ public:
 
 private:
     void BindFloor(const Material& material);
+    bool DrawShadowMap(const Scene& scene);
     struct MapBinding {
         Texture texture;
         std::weak_ptr<const FloorImage> source;
@@ -31,6 +32,9 @@ private:
     Texture ltcMatrix_;
     Texture ltcAmplitude_;
     Texture ltcSchlick_;
+    static constexpr int ShadowSize = 2048;
+    cy::GLSLProgram depth_;
+    cy::GLRenderDepth2D shadowMap_;
     Mesh floor_;
     Mesh panel_;
     std::optional<AreaLight> uploadedLight_;
