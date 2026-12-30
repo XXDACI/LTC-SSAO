@@ -115,6 +115,9 @@ void CheckLtc()
     for (size_t i=1; i<amp.a.size(); i+=2) check(amp.a[i]==0, "unexpected amplitude packing");
     std::ifstream f("Shaders/LTC/area.frag");
     std::string fs((std::istreambuf_iterator<char>(f)), {});
+    // Array arguments copy every slot for every pixel, which made each frame several times slower.
+    check(fs.find("inout vec3") == std::string::npos && fs.find("vec3 local[CAP]") == std::string::npos,
+          "light polygon is copied between functions");
     const char* vs = R"(#version 330 core
         layout(location=0) in vec3 pos;
         out vec3 vWorldPos, vNormal;

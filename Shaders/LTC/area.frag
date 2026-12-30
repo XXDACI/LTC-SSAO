@@ -11,7 +11,7 @@ uniform vec3 specularColor;
 
 uniform vec3  cameraPos;
 const int MAX_EDGES = 32; // AreaLight::MaxVertices
-const int CAP = MAX_EDGES + 3; // At most one new vertex per convex half-space cut.
+const int CAP = MAX_EDGES + 4; // At most one new vertex per convex half-space cut, and one slot to read ahead.
 uniform vec3 lightCorners[MAX_EDGES];
 uniform int lightCount;
 uniform bool starLight;
@@ -220,45 +220,47 @@ float IntegrateEdge(vec3 u, vec3 v)
     return (axis.z / s) * atan(s, dot(u, v));
 }
 
+// The polygon lives in one global array and is cut in place. Passing arrays to
+// functions copies every slot for every pixel, even for a light with four corners.
+// The first half holds the light, the second half its warped copy.
+vec3 poly[2 * CAP];
+
 // Convex polygon clipping in direction space. The real surface hemisphere
 // and the transformed cosine hemisphere are different half-spaces.
 // Clip in world Y for the floor and in local Z for the two cosine domains.
-int ClipAbove(inout vec3 p[CAP], int count, int axis)
+int ClipAbove(int first, int count, int axis)
 {
-    vec3 clipped[CAP];
     int size = 0;
-    vec3 a = p[count - 1];
+    vec3 a = poly[first + count - 1];
+    vec3 b = poly[first];
     for (int i = 0; i < count; ++i)
     {
-        vec3 b = p[i];
+        vec3 next = poly[first + i + 1]; // Read before a cut can overwrite it.
         if ((a[axis] < 0.0 && b[axis] > 0.0) || (a[axis] > 0.0 && b[axis] < 0.0))
         {
             vec3 hit = mix(a, b, a[axis] / (a[axis] - b[axis]));
             hit[axis] = 0.0;
-            clipped[size++] = hit;
+            poly[first + size++] = hit;
         }
-        if (b[axis] >= 0.0) clipped[size++] = b;
+        if (b[axis] >= 0.0) poly[first + size++] = b;
         a = b;
+        b = next;
     }
-    for (int i = 0; i < size; ++i) p[i] = clipped[i];
     return size;
 }
 
-float IntegratePolygon(inout vec3 p[CAP], int count)
+float IntegratePolygon(int first, int count)
 {
     if (count < 3) return 0.0;
-    for (int i = 0; i < count; ++i)
-    {
-        float len = length(p[i]);
-        if (len == 0.0) return 0.0;
-        p[i] /= len;
-    }
     float sum = 0.0;
-    vec3 prev = p[count - 1];
+    vec3 prev = normalize(poly[first + count - 1]);
     for (int i = 0; i < count; ++i)
     {
-        sum += IntegrateEdge(prev, p[i]);
-        prev = p[i];
+        float len = length(poly[first + i]);
+        if (len == 0.0) return 0.0;
+        vec3 point = poly[first + i] / len;
+        sum += IntegrateEdge(prev, point);
+        prev = point;
     }
     return (twoSided ? abs(sum) : max(0.0, sum)) / (2.0 * pi);
 }
@@ -274,12 +276,11 @@ float coverage(float tilt)
     return 0.5 * (1.0 + inversesqrt(1.0 + tilt * tilt));
 }
 
-float integrateWarp(vec3 local[CAP], int count, mat3 inv)
+float integrateWarp(int count, mat3 inv)
 {
-    vec3 warped[CAP];
-    for (int i = 0; i < count; ++i) warped[i] = inv * local[i];
-    int size = ClipAbove(warped, count, 2);
-    return IntegratePolygon(warped, size);
+    for (int i = 0; i < count; ++i) poly[CAP + i] = inv * poly[i];
+    int size = ClipAbove(CAP, count, 2);
+    return IntegratePolygon(CAP, size);
 }
 
 // Tangent space with the view direction in its XZ plane.
@@ -307,7 +308,6 @@ vec2 LTC_Evaluate(mat3 worldToLocal, vec3 P, mat3 Minv, vec4 extra, float weight
     int pieces = starLight ? 5 : 1;
     for (int part = 0; part < pieces; ++part) {
         int count = starLight ? 4 : lightCount;
-        vec3 local[CAP];
         bool below = false;
         for (int i = 0; i < count; ++i) {
             vec3 point = lightCorners[i];
@@ -315,24 +315,24 @@ vec2 LTC_Evaluate(mat3 worldToLocal, vec3 P, mat3 Minv, vec4 extra, float weight
                 int index = (2*part + i + 8) % 10;
                 point = i == 0 ? lightCenter : lightCorners[index];
             }
-            local[i] = point - P;
-            below = below || local[i].y < 0.0;
+            poly[i] = point - P;
+            below = below || poly[i].y < 0.0;
         }
         // World Y is a geometric horizon only for the horizontal floor.
         // For an OBJ, clip against its local normal below, even on vertical faces.
-        if (!drawModel && below) count = ClipAbove(local, count, 1);
+        if (!drawModel && below) count = ClipAbove(0, count, 1);
         if (count < 3) continue;
         bool tiltedBelow = false;
         for (int i = 0; i < count; ++i) {
-            local[i] = worldToLocal * local[i];
-            tiltedBelow = tiltedBelow || local[i].z < 0.0;
+            poly[i] = worldToLocal * poly[i];
+            tiltedBelow = tiltedBelow || poly[i].z < 0.0;
         }
-        if (tiltedBelow) count = ClipAbove(local, count, 2);
+        if (tiltedBelow) count = ClipAbove(0, count, 2);
         if (count < 3) continue;
-        terms.y += integrateWarp(local, count, Minv);
+        terms.y += integrateWarp(count, Minv);
         if (weight > 0.0)
-            schlick += integrateWarp(local, count, unpackLtc(extra)) / coverage(extra.y);
-        terms.x += IntegratePolygon(local, count);
+            schlick += integrateWarp(count, unpackLtc(extra)) / coverage(extra.y);
+        terms.x += IntegratePolygon(0, count);
     }
     return terms;
 }
