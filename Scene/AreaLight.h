@@ -43,6 +43,8 @@ public:
     Corners GetCorners() const;
     // Evenly spread over the area inside the outline.
     std::vector<cy::Vec3f> SurfacePoints(int count) const;
+    // Two edges of the piece of the light that one of count points stands for.
+    std::array<cy::Vec3f,2> Patch(int count) const;
     float Area() const;
     void SetSize(float width, float height);
     void SetIntensity(float value);
@@ -52,6 +54,8 @@ public:
     float Intensity() const { return intensity_; }
 
 private:
+    // Unit vectors along the width and the height.
+    std::array<cy::Vec3f,2> Axes() const;
     double phase_ = 0;
     bool sweeping_ = false;
     float width_ = 2.5f;

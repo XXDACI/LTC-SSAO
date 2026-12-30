@@ -50,17 +50,22 @@ void AreaLight::SetShape(Shape value)
         height_=width_==MinSize ? 2*MinSize : std::max(.6f*width_,MinSize);
 }
 
-AreaLight::Corners AreaLight::GetCorners() const
+std::array<cy::Vec3f,2> AreaLight::Axes() const
 {
     constexpr float pi=std::numbers::pi_v<float>;
     const float a=yaw*pi/180, b=pitch*pi/180, c=roll*pi/180;
     // Local roll, then pitch about X, then world yaw about Y.
     const cy::Vec3f right(std::cos(a),0,-std::sin(a));
     const cy::Vec3f up(std::sin(a)*std::sin(b),std::cos(b),std::cos(a)*std::sin(b));
-    const auto u=right*std::cos(c)+up*std::sin(c);
-    const auto v=up*std::cos(c)-right*std::sin(c);
+    return {right*std::cos(c)+up*std::sin(c),up*std::cos(c)-right*std::sin(c)};
+}
+
+AreaLight::Corners AreaLight::GetCorners() const
+{
+    constexpr float pi=std::numbers::pi_v<float>;
+    const auto [u,v]=Axes();
     const auto center=Center();
-    const auto point=[&](float x,float y) { return center+u*x+v*y; };
+    const auto point=[&,u=u,v=v](float x,float y) { return center+u*x+v*y; };
     const float w=width_*.5f, h=height_*.5f;
     if (shape==Shape::Rectangle)
         return {point(-w,-h),point(-w,h),point(w,h),point(w,-h)};
@@ -86,6 +91,14 @@ float AreaLight::Area() const
     for (size_t i=0; i<corners.size(); ++i)
         area+=.5f*(corners[i]-center).Cross(corners[(i+1)%corners.size()]-center).Length();
     return area;
+}
+
+std::array<cy::Vec3f,2> AreaLight::Patch(int count) const
+{
+    // The points stretch with the light, so the pieces have its proportions.
+    const float scale=std::sqrt(Area()/(width_*height_*count));
+    const auto [u,v]=Axes();
+    return {u*(width_*scale),v*(height_*scale)};
 }
 
 std::vector<cy::Vec3f> AreaLight::SurfacePoints(int count) const

@@ -41,9 +41,11 @@ struct LightPoint {
 };
 layout(std140) uniform LightPoints { LightPoint points[MAX_POINTS]; };
 uniform int shadowPoints; // 0 = no shadows.
-uniform sampler2DArrayShadow shadowMaps;
+uniform sampler2DArrayShadow shadowMaps; // Compares.
+uniform sampler2DArray shadowDepth; // The same maps, but returns the depth.
 uniform float shadowBias;
 uniform float pointSpacing; // Typical distance between neighbouring points.
+uniform vec3 patchU, patchV; // Edges of the piece of light around each point.
 uniform vec4 lightSphere, modelSphere; // Bounds, xyz = center, w = radius.
 
 // 1 = point i of the light is visible from P, 0 = the model is in the way.
@@ -59,6 +61,65 @@ float Visibility(int i, vec3 P, vec3 face)
     // The map covers the whole model. Nothing outside it can block the light.
     if (any(lessThan(uv.xy, vec2(0.0))) || any(greaterThan(uv.xy, vec2(1.0)))) return 1.0;
     return texture(shadowMaps, vec4(uv.xy, float(i), min(uv.z, 1.0))); // One level, so derivatives never matter.
+}
+
+// Evenly spread positions on a unit square around zero. Each n gives another one.
+vec2 Spread(int n)
+{
+    return fract(vec2(0.7548777, 0.5698403) * float(n) + 0.5) - 0.5;
+}
+
+// How much of the piece of light around point i is visible from P. This turns
+// the hard edge of one depth map into a ramp that reaches the next one.
+float PatchVisibility(int i, vec3 P, vec3 face)
+{
+    const int SEARCH = 8, FILTER = 16; // Constant counts, so the loops unroll.
+    mat4 lightMatrix = points[i].matrix;
+    vec3 eye = points[i].eye.xyz;
+    float range = (lightMatrix * vec4(P, 1.0)).w;
+    if (range <= 0.0) return 1.0;
+    P += face * (shadowBias * points[i].eye.w * range);
+    vec4 q = lightMatrix * vec4(P, 1.0);
+    vec4 stepU = lightMatrix * vec4(patchU, 0.0);
+    vec4 stepV = lightMatrix * vec4(patchV, 0.0);
+    // Depth on the plane of the surface while the lookup moves sideways.
+    vec2 tilt = vec2(dot(face, patchU), dot(face, patchV)) / dot(face, P - eye);
+    // Stored depth = A + B / distance.
+    float B = (lightMatrix * vec4(eye, 1.0)).z;
+    float A = (q.z - B) / q.w;
+    float own = q.z / q.w - A;
+
+    // Edge width = piece of light * k, k = surface to blocker / blocker to light.
+    // Search as wide as the nearest possible blocker needs, then average k.
+    float widest = max((-1.0 - A) / own - 1.0, 0.0);
+    float sum = 0.0, blockers = 0.0, ahead = widest;
+    for (int j = 0; j < SEARCH; ++j) {
+        vec2 s = j == 0 ? vec2(0.0) : widest * Spread(i * SEARCH + j);
+        vec4 p = q + s.x * stepU + s.y * stepV;
+        float limit = min(A + B * max(1.0 + dot(tilt, s), 0.0) / p.w, 1.0); // 1: nothing drawn there.
+        float depth = 2.0 * texture(shadowDepth, vec3(p.xy / p.w * 0.5 + 0.5, float(i))).r - 1.0;
+        if (depth < limit) {
+            float k = max((depth - A) / own - 1.0, 0.0);
+            if (j == 0) ahead = k; // Straight towards the point.
+            sum += k;
+            blockers += 1.0;
+        }
+    }
+    if (blockers == 0.0) return 1.0;
+
+    // A map stores the front of the model, but its outline casts the edge. That
+    // lies closer to the surface, so the average is a little too wide.
+    float k = 0.8 * sum / blockers;
+    // A blocker much closer than the average touches the surface. Keep that edge sharp.
+    k = mix(min(ahead, k), k, smoothstep(0.2, 0.6, ahead / max(k, 1e-6)));
+    float lit = 0.0;
+    for (int j = 0; j < FILTER; ++j) {
+        vec2 s = k * Spread(i * FILTER + j);
+        vec4 p = q + s.x * stepU + s.y * stepV;
+        float limit = A + B * max(1.0 + dot(tilt, s), 0.0) / p.w;
+        lit += texture(shadowMaps, vec4(p.xy / p.w * 0.5 + 0.5, float(i), min(limit * 0.5 + 0.5, 1.0)));
+    }
+    return lit / float(FILTER);
 }
 
 // Light arriving from direction v under a clamped cosine lobe. All points share
@@ -86,14 +147,16 @@ bool MayBeShadowed(vec3 P)
 vec2 SoftShadow(vec3 P, vec3 face, mat3 worldToLocal, mat3 Minv)
 {
     if (shadowPoints == 0 || !MayBeShadowed(P)) return vec2(1.0);
+    if (shadowPoints == 1) return vec2(Visibility(0, P, face)); // One hard edge.
     vec2 lit = vec2(0.0), total = vec2(0.0);
     float plain = 0.0;
     for (int i = 0; i < shadowPoints; ++i) {
-        float v = Visibility(i, P, face);
         vec3 toLight = points[i].eye.xyz - P;
-        vec3 L = worldToLocal * toLight;
+        if (dot(toLight, face) <= 0.0) continue;
+        float v = PatchVisibility(i, P, face);
         plain += v;
-        if (L.z <= 0.0 || dot(toLight, face) <= 0.0) continue;
+        vec3 L = worldToLocal * toLight;
+        if (L.z <= 0.0) continue;
         vec2 w = vec2(Lobe(L), Lobe(Minv * L));
         lit += v * w;
         total += w;

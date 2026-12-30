@@ -14,13 +14,15 @@ public:
     void Begin(int layer) const;
     // Per-layer cameras for uniform block binding 0.
     void Upload(const void* data, GLsizeiptr bytes);
-    void BindTexture(int unit) const;
+    // The same maps twice: one unit compares depths, the other one reads them.
+    void BindTexture(int compareUnit, int depthUnit) const;
 
 private:
     void Release();
     GLuint framebuffer_ = 0;
     GLuint depth_ = 0;
     GLuint views_ = 0;
+    GLuint reader_ = 0; // Sampler without comparison.
     int size_ = 0;
     int layers_ = 0;
 };

@@ -4,6 +4,7 @@ ShadowMaps::~ShadowMaps()
 {
     Release();
     if (views_) glDeleteBuffers(1, &views_);
+    if (reader_) glDeleteSamplers(1, &reader_);
 }
 
 void ShadowMaps::Release()
@@ -31,6 +32,15 @@ bool ShadowMaps::Resize(int size, int layers)
     glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
     glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL);
     glBindTexture(GL_TEXTURE_2D_ARRAY, 0);
+
+    if (!reader_) {
+        glGenSamplers(1, &reader_);
+        glSamplerParameteri(reader_, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glSamplerParameteri(reader_, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glSamplerParameteri(reader_, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glSamplerParameteri(reader_, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glSamplerParameteri(reader_, GL_TEXTURE_COMPARE_MODE, GL_NONE);
+    }
 
     glBindFramebuffer(GL_FRAMEBUFFER, framebuffer_);
     glDrawBuffer(GL_NONE);
@@ -62,10 +72,13 @@ void ShadowMaps::Upload(const void* data, GLsizeiptr bytes)
     glBindBuffer(GL_UNIFORM_BUFFER, 0);
 }
 
-void ShadowMaps::BindTexture(int unit) const
+void ShadowMaps::BindTexture(int compareUnit, int depthUnit) const
 {
-    glActiveTexture(GL_TEXTURE0 + unit);
+    glActiveTexture(GL_TEXTURE0 + compareUnit);
     glBindTexture(GL_TEXTURE_2D_ARRAY, depth_);
+    glActiveTexture(GL_TEXTURE0 + depthUnit);
+    glBindTexture(GL_TEXTURE_2D_ARRAY, depth_);
+    glBindSampler(depthUnit, reader_);
     glActiveTexture(GL_TEXTURE0);
     glBindBufferBase(GL_UNIFORM_BUFFER, 0, views_);
 }

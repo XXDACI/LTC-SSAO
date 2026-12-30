@@ -56,6 +56,7 @@ bool Renderer::Initialize()
     program_["ltc_mag"] = 1;
     program_["ltc_schlick"] = 8;
     program_["shadowMaps"] = 9;
+    program_["shadowDepth"] = 10;
     program_["twoSided"] = 0;
     const char* samplers[]={"baseTex","normalTex","roughTex","metalTex","aoTex","heightTex"};
     for (int i=0; i<Material::Count; ++i) program_[samplers[i]] = 2+i;
@@ -172,6 +173,9 @@ int Renderer::DrawShadowMaps(const Scene& scene)
     program_.Bind();
     program_["shadowBias"] = scene.shadow.bias;
     program_["pointSpacing"] = std::sqrt(scene.light.Area()/count);
+    const auto patch = scene.light.Patch(count);
+    program_["patchU"] = patch[0];
+    program_["patchV"] = patch[1];
     float reach = 0;
     for (const auto& view : drawn_.views) reach = (std::max)(reach,(view.eye-middle).Length());
     program_["lightSphere"] = cy::Vec4f(middle,reach);
@@ -210,7 +214,7 @@ void Renderer::Render(const Scene& scene, const Camera& camera, int width, int h
     ltcMatrix_.Bind(0);
     ltcAmplitude_.Bind(1);
     ltcSchlick_.Bind(8);
-    if (shadowPoints) shadowMaps_.BindTexture(9);
+    if (shadowPoints) shadowMaps_.BindTexture(9,10);
     program_["shadowPoints"] = shadowPoints;
     program_["mvp"] = frame.viewProjection;
     program_["cameraPos"] = frame.position;

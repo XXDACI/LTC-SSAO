@@ -981,6 +981,33 @@ void CheckShadows()
     soft(torus,Shape::Ellipse,5,1.5f,.1f,.04f);
     soft(torus,Shape::Triangle,3,3,0,.04f);
 
+    // A large light close to the vase. The shadows of the points must blend: no
+    // step between neighbouring floor pixels, unlike the edge of a single point.
+    scene={};
+    run("model.load Assets/Models/Flute.obj");
+    run("model.position 0 0 0");
+    run("post.dither off");
+    scene.light.SetSize(4,4);
+    scene.light.SetIntensity(1.2f);
+    camera=Camera{};
+    camera.SetFov(50);
+    camera.SetOrbit(-60,35,3);
+    camera.SetTarget({0,.4f,.6f});
+    const auto step=[&](int n, const char* file) {
+        points=n;
+        const auto image=shot(file);
+        int most=0;
+        for (int y=20;y<340;++y) for (int x=550;x<950;++x) {
+            const size_t i=4*(size_t(W)*y+x);
+            most=(std::max)({most,std::abs(image[i]-image[i+4]),std::abs(image[i]-image[i-4*W])});
+        }
+        return most;
+    };
+    const int hard=step(1,"blend-1.rgba"), few=step(8,nullptr), many=step(32,"blend-32.rgba");
+    std::cout<<"Largest floor step, 1, 8 and 32 points: "<<hard<<' '<<few<<' '<<many<<std::endl;
+    Require(hard>50 && few<hard/4 && many<=5,"shadow layers are visible");
+    points=1;
+
     // Every point lies on the light, and the points are balanced around it.
     for (int i=0;i<int(std::size(AreaLight::Names));++i) {
         AreaLight light;
