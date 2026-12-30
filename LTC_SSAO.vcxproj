@@ -144,6 +144,7 @@
     <None Include="Shaders\LTC\gbuffer.glsl" />
     <None Include="Shaders\LTC\gbuffer.frag" />
     <None Include="Shaders\LTC\deferred.frag" />
+    <None Include="Shaders\SSAO\ssao.frag" />
     <None Include="Shaders\Shadow\depth.vert" />
     <None Include="Shaders\Shadow\depth.frag" />
     <ClCompile Include="main.cpp" Condition="'$(FrameCheck)'!='true'" />
@@ -155,7 +156,7 @@
     <RuntimeAsset Include="Assets\Floors\*.jpg" />
     <RuntimeAsset Include="Tests\Triangle.fbx" Condition="'$(FrameCheck)'=='true'" />
     <RuntimeDll Include="$(Deps)\freeglut\bin\$(Platform)\freeglut.dll;$(Deps)\glew\bin\$(Platform)\glew32.dll" />
-    <RuntimeAsset Include="Shaders\LTC\area.vert;Shaders\LTC\area.frag;Shaders\LTC\surface.glsl;Shaders\LTC\material.glsl;Shaders\LTC\shadow.glsl;Shaders\LTC\light.glsl;Shaders\LTC\gbuffer.glsl;Shaders\LTC\gbuffer.frag;Shaders\LTC\deferred.frag;Shaders\Shadow\depth.vert;Shaders\Shadow\depth.frag;Shaders\Post\display.vert;Shaders\Post\display.frag;Assets\LTC\ltc_mat.dds;Assets\LTC\ltc_amp.dds;Assets\LTC\ltc_fresnel.dds;Assets\LTC\ltc_schlick.dds" />
+    <RuntimeAsset Include="Shaders\LTC\area.vert;Shaders\LTC\area.frag;Shaders\LTC\surface.glsl;Shaders\LTC\material.glsl;Shaders\LTC\shadow.glsl;Shaders\LTC\light.glsl;Shaders\LTC\gbuffer.glsl;Shaders\LTC\gbuffer.frag;Shaders\LTC\deferred.frag;Shaders\SSAO\ssao.frag;Shaders\Shadow\depth.vert;Shaders\Shadow\depth.frag;Shaders\Post\display.vert;Shaders\Post\display.frag;Assets\LTC\ltc_mat.dds;Assets\LTC\ltc_amp.dds;Assets\LTC\ltc_fresnel.dds;Assets\LTC\ltc_schlick.dds" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <Target Name="DeployRuntimeFiles" AfterTargets="Build">

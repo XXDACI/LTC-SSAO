@@ -2557,6 +2557,117 @@ void CheckDeferred()
     Require(first == frame(true), "first deferred frame after a resize");
     std::cout << "Deferred rendering checks passed." << std::endl;
 }
+
+// The gray SSAO picture: 255 = open, darker where something is close by.
+void CheckOcclusion()
+{
+    Renderer renderer;
+    Require(renderer.Initialize(), "occlusion renderer");
+    Camera camera;
+    Scene scene;
+    CommandParser commands("framecheck-presets");
+    auto run = [&](const std::string& line) {
+        const auto reply = commands.Execute(line,camera,scene);
+        Require(!reply.starts_with("[ERROR]"), "occlusion command");
+        return reply;
+    };
+    auto frame = [&] {
+        renderer.Render(scene,camera,960,540);
+        Require(glGetError() == GL_NO_ERROR, "occlusion GL error");
+        return ReadFrame();
+    };
+    auto isWhite = [](const Pixels& pixels) { return std::ranges::all_of(pixels, [](auto v) { return v == 255; }); };
+    // Mean gray of the pixels that show the floor within a ring around the model.
+    auto ring = [&](const Pixels& pixels, float inner, float outer) {
+        const auto view = camera.Frame(960.f/540).viewProjection;
+        double sum = 0;
+        int count = 0;
+        for (int i=0; i<72; ++i) for (int j=0; j<4; ++j) {
+            const float angle = i*.0872664626f, r = inner+(outer-inner)*(j+.5f)/4;
+            const auto p = view*cy::Vec4f(scene.modelPosition.x+r*std::sin(angle),0,
+                                          scene.modelPosition.z+r*std::cos(angle),1);
+            const int x = int((p.x/p.w*.5f+.5f)*960), y = int((p.y/p.w*.5f+.5f)*540);
+            if (p.w <= 0 || x < 0 || y < 0 || x >= 960 || y >= 540) continue;
+            Renderer::Pick pick{x,539-y};
+            renderer.Render(scene,camera,960,540,&pick);
+            if (pick.model) continue;
+            sum += pixels[4*(y*960+x)];
+            ++count;
+        }
+        Require(count > 60, "occlusion ring coverage");
+        return sum/count;
+    };
+
+    Require(!scene.showOcclusion && run("render.view").find("view=final ") != std::string::npos, "final is the default");
+    Require(commands.Execute("render.view gray",camera,scene).starts_with("[ERROR]") && !scene.showOcclusion,
+            "invalid view");
+    run("light.sweep off");
+    run("model.demo");
+    run("model.view");
+    const auto picture = frame();
+    run("save view");
+    run("render.view ssao");
+    run("load view");
+    Require(scene.showOcclusion, "presets keep the view");
+    const auto gray = frame();
+    for (size_t i=0; i<gray.size(); i+=4)
+        Require(gray[i] == gray[i+1] && gray[i] == gray[i+2] && gray[i+3] == 255, "the view is gray");
+    Require(gray != picture && !isWhite(gray), "the view shows occlusion");
+    Renderer::Pick pick{480,270};
+    renderer.Render(scene,camera,960,540,&pick);
+    Require(pick.model, "picking in the occlusion view");
+    // The old path has no G-Buffer and keeps the picture.
+    run("render.path forward");
+    Require(run("render.view").find("needs path=deferred") != std::string::npos, "occlusion needs the G-Buffer");
+    const auto forward = frame();
+    run("render.view final");
+    Require(forward == frame(), "forward ignores the occlusion view");
+    run("render.path deferred");
+    Require(picture == frame(), "the view left the picture unchanged");
+    run("render.view ssao");
+
+    // Nothing but the shapes and the camera counts.
+    for (const char* change : {"light.phase 0.1","light.size 8 5","light.intensity 0","shadow.enabled off",
+                               "material.preset stone","material.ambient 0","post.exposure 3","model.color 1 0 0"}) {
+        run(change);
+        Require(gray == frame(), "light or material changed the occlusion");
+    }
+
+    // An open floor stays white, also at a flat angle, far away and with bumps in its map.
+    run("model.clear");
+    for (const char* preset : {"wood","stone"}) for (float height : {.05f,.5f,5.f}) for (float pitch : {0.f,3.f,30.f}) {
+        run(std::string("material.preset ")+preset);
+        camera.SetOrbit(20,pitch,10);
+        camera.SetPosition({1.5f,height,10});
+        Require(isWhite(frame()), "stripes on the open floor");
+    }
+
+    // Dark around the foot, fading with distance, the same picture at every size.
+    run("reset");
+    run("light.sweep off");
+    run("model.load Assets/Models/utah_teapot.obj");
+    run("render.view ssao");
+    double first = 0;
+    for (const char* scale : {"1","0.2","20"}) {
+        run(std::string("model.scale ")+scale);
+        run("model.position 0 0 0");
+        camera.SetOrbit(30,35,3);
+        camera.SetPosition(scene.ModelPose().center+
+            cy::Vec3f(1.2f,1.7f,2.1f)*scene.modelScale);
+        const auto foot = ring(frame(),.45f*scene.modelScale,.6f*scene.modelScale);
+        const auto away = ring(frame(),1.9f*scene.modelScale,2.1f*scene.modelScale);
+        std::cout << "Occlusion teapot x" << scale << ": near the foot " << foot << ", away " << away << std::endl;
+        Require(foot < 215 && away == 255, "occlusion around the foot");
+        if (!first) first = foot;
+        Require(std::abs(foot-first) < 3, "occlusion follows the model size");
+    }
+    // Too high above the floor to be near anything.
+    run("model.scale 1");
+    run("model.position 0 3 0");
+    camera.SetOrbit(0,40,9);
+    Require(ring(frame(),0,2) == 255, "a floating model darkened the floor");
+    std::cout << "Occlusion checks passed." << std::endl;
+}
 } // namespace
 
 int main(int argc, char** argv)
@@ -2587,6 +2698,7 @@ int main(int argc, char** argv)
         CheckModel();
         CheckShadows();
         CheckDeferred();
+        CheckOcclusion();
         CheckPostProcessing();
         CheckPanel();
         CheckPanelOrder();

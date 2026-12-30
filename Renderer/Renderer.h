@@ -20,6 +20,7 @@ private:
     // Draws floor and model with either the forward or the G-Buffer shader.
     void DrawSurfaces(cy::GLSLProgram& program, const Scene& scene, const CameraFrame& frame);
     void BindFloor(cy::GLSLProgram& program, const Material& material);
+    void BindGBuffer(cy::GLSLProgram& program, const CameraFrame& frame);
     // Everything light.glsl and shadow.glsl need, for the forward or the deferred shader.
     void BindLight(cy::GLSLProgram& program, const Scene& scene, const CameraFrame& frame, int shadowPoints);
     // Returns the number of light points with a depth map, 0 without shadows.
@@ -38,6 +39,7 @@ private:
     Mesh fullScreen_;
     cy::GLSLProgram program_; // Forward, and the emitter in both paths.
     cy::GLSLProgram surfaces_, lighting_; // The two deferred passes.
+    cy::GLSLProgram ssao_; // Between them, only to look at for now.
     Texture ltcMatrix_;
     Texture ltcAmplitude_;
     Texture ltcSchlick_;

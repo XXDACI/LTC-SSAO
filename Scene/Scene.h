@@ -28,6 +28,8 @@ struct ShadowSettings {
 struct Scene {
     // true = store the surfaces first, then light each pixel once. false = light while drawing.
     bool deferred = true;
+    // Show how open each pixel is to ambient light instead of the picture. Needs the deferred path.
+    bool showOcclusion = false;
     AreaLight light;
     Material floor;
     PostSettings post;

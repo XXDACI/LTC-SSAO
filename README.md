@@ -15,7 +15,7 @@ Push-Location .\build\x64\Release
 Pop-Location
 ```
 
-程序按工作目录读取文件。每次生成都会把改过的 shader 和素材复制到可执行文件旁，只改 shader 时也一样。部署时保留可执行文件旁的 `Shaders/LTC/`、`Assets/LTC/`、`Assets/Floors/`、`Assets/Models/`、`Shaders/Post/`、`Shaders/Shadow/`、`ImGuizmo-LICENSE.txt`、`ufbx-LICENSE.txt`、`glew32.dll` 和 `freeglut.dll`。只改 shader 时使用“生成项目”并核对输出目录，勿直接编辑 build 下的副本。
+程序按工作目录读取文件。每次生成都会把改过的 shader 和素材复制到可执行文件旁，只改 shader 时也一样。部署时保留可执行文件旁的 `Shaders/LTC/`、`Assets/LTC/`、`Assets/Floors/`、`Assets/Models/`、`Shaders/Post/`、`Shaders/Shadow/`、`Shaders/SSAO/`、`ImGuizmo-LICENSE.txt`、`ufbx-LICENSE.txt`、`glew32.dll` 和 `freeglut.dll`。只改 shader 时使用“生成项目”并核对输出目录，勿直接编辑 build 下的副本。
 
 ## Phase 12  先记表面，再算光
 
@@ -33,7 +33,7 @@ render.path deferred
 
 预设不保存这个开关，读预设时保持当前的选择。Reset all 恢复为 Deferred。
 
-**每个像素存什么**。一共 16 字节，其中深度原来就有，新增 12 字节。1080p 下显存由 23.7 MiB 变成 47.5 MiB，不含影子的深度图。第一次用 Deferred 时才分配。
+**每个像素存什么**。一共 16 字节，其中深度原来就有，新增 12 字节。1080p 下显存由 23.7 MiB 变成 47.5 MiB，不含影子的深度图。Phase 13 的遮挡图再加 1 字节，2.0 MiB。第一次用 Deferred 时才分配。
 
 | 表 | 格式 | 内容 |
 |---|---|---|
@@ -71,6 +71,30 @@ render.path deferred
 ```text
 material.ambient 0.02
 ```
+
+## Phase 13  SSAO 第一步，先看遮挡
+
+![左边平常的画面，右边只看 SSAO](Docs/Phase13/ssao.jpg)
+
+SSAO 找出周围很挤、环境光不容易照到的地方。这一步只把结果画成灰色给人看：白是空旷，越暗越挤。平常的画面没有变，也没有变慢。
+
+**怎么看**。加载一个模型，菜单 **View → Show SSAO only**，再点一次回到平常的画面。Debug Log 里也能用：
+
+```
+render.view ssao
+render.view final
+```
+
+- 灯板在这张图里看不见。它自己发光，不参加遮挡。
+- 图上有细小的网点，下一步会抹平。
+- 用旧画法（Deferred rendering 没勾）时这一项是灰的，画面照常。旧画法没有 G-Buffer，算不了 SSAO。
+- 预设不保存这个开关，Reset all 会关掉它。
+
+**实现**。`Shaders/SSAO/ssao.frag` 对每个像素从 G-Buffer 取出位置和法线，在表面上方的半球里撒 16 个点，看相机的深度图里有没有东西挡在点的前面。相邻像素把点转不同的角度，每 4 × 4 个像素重复。半径是模型最长边的四分之一，跟着 Scale 走。比半径远的东西慢慢不算，超过两倍就完全不算。地板用平的法线，砖缝不影响它。结果写进 `GBuffer` 的一张 R8 纹理，只在打开时才算。
+
+**耗时**。RTX 5090 笔记本显卡，1920×1080，Release x64。空地板多 0.12 ms，茶壶多 0.4 ms，花瓶近看多 1.1 ms，都是打开这张图和不打开的差。
+
+**验证**。CheckOcclusion 检查：空地板在 18 个机位都是纯白，换灯、材质和曝光时这张图一个字节都不变，茶壶放大 20 倍和缩小到 0.2 倍时壶底一样暗，悬空 3 个单位时地板不变暗，旧画法不受影响。另外用 CPU 按同样的公式算了一遍茶壶，有遮挡的 31 万个像素里 99.5% 相差不超过 1（满分 255）。平常的画面在 6 个场景里和改动前逐字节相同。
 
 ## Phase 19  模型的影子
 
@@ -425,6 +449,7 @@ load wide
 | `camera.mode` | walk 或 fly |
 | `camera.smoothing` / `camera.inverty` | on 或 off |
 | `shadow.enabled` / `shadow.bias` | on 或 off 开关影子。bias 取 0 到 10，默认 2 |
+| `render.path` / `render.view` | forward 或 deferred 选画法。final 或 ssao 选看画面还是看遮挡 |
 | `light.info` / `material.info` / `shadow.info` / `camera.info` | 查询单组状态，改用 .reset 可复位对应组 |
 | `save wide` / `load wide` | 保存或恢复当前场景参数与灯光周期位置，同名保存会覆盖 |
 | `reset` / `quit` | 全部复位或关闭程序 |

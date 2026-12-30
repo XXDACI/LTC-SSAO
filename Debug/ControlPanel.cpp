@@ -513,6 +513,7 @@ void ControlPanel::Layout(Scene& scene, Camera& camera)
             if (ImGui::MenuItem("Reset layout", "F2")) ResetLayout();
             if (ImGui::MenuItem("Reset panel order")) order_.Reset();
             ImGui::MenuItem("Deferred rendering", nullptr, &scene.deferred);
+            ImGui::MenuItem("Show SSAO only", nullptr, &scene.showOcclusion, scene.deferred);
             ImGui::MenuItem("Dithering", nullptr, &scene.post.dithering);
             ImGui::EndMenu();
         }

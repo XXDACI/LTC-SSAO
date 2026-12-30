@@ -4,6 +4,7 @@ uniform sampler2D hdrScene;
 uniform float exposureEV;
 uniform int tone;
 uniform bool ditherOutput;
+uniform bool gray; // Show one stored value as it is.
 
 vec3 mapToDisplay(vec3 x)
 {
@@ -17,6 +18,7 @@ vec3 mapToDisplay(vec3 x)
 void main()
 {
     vec4 sampleHDR = texelFetch(hdrScene, ivec2(gl_FragCoord.xy), 0);
+    if (gray) { FragColor = vec4(sampleHDR.rrr, 1.0); return; }
     vec3 exposed = max(sampleHDR.rgb, vec3(0.0)) * exp2(exposureEV);
     // Match the existing SDR display convention exactly once.
     vec3 display = pow(mapToDisplay(exposed), vec3(1.0 / 2.2));

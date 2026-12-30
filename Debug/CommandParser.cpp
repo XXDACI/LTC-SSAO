@@ -32,7 +32,7 @@ constexpr Command commands[] = {
     {"model.view"}, {"model.color", "[r g b]", 3}, {"model.roughness", "[0.02..1]", 1},
     {"post.info"}, {"post.reset"}, {"post.exposure", "[-5..5]", 1},
     {"post.tone", "[reinhard|aces|linear]", 1}, {"post.dither", "[on|off]", 1},
-    {"render.path", "[forward|deferred]", 1},
+    {"render.path", "[forward|deferred]", 1}, {"render.view", "[final|ssao]", 1},
     {"shadow.info"}, {"shadow.reset"}, {"shadow.enabled", "[on|off]", 1}, {"shadow.bias", "[0..10]", 1},
     {"light.info"}, {"light.reset"}, {"light.demo"},
     {"light.shape","[rectangle|disk|ellipse|triangle|polygon|star]",1},
@@ -309,6 +309,7 @@ std::string Load(const fs::path& path, Camera& camera, Scene& scene)
     // Snapshots never contain the model or the render path.
     next.model = scene.model;
     next.deferred = scene.deferred;
+    next.showOcclusion = scene.showOcclusion;
     next.modelPosition = scene.modelPosition;
     next.modelRotation = scene.modelRotation;
     next.modelScale = scene.modelScale;
@@ -565,6 +566,10 @@ std::string CommandParser::Execute(const std::string& line, Camera& camera, Scen
                 if (args[0] != "forward" && args[0] != "deferred")
                     throw std::invalid_argument("Expected forward or deferred.");
                 scene.deferred = args[0] == "deferred";
+            } else if (name == "render.view") {
+                if (args[0] != "final" && args[0] != "ssao")
+                    throw std::invalid_argument("Expected final or ssao.");
+                scene.showOcclusion = args[0] == "ssao";
             } else if (name == "post.tone") scene.post.tone = ParseTone(args[0]);
             else if (name == "post.exposure")
                 scene.post.exposure = Number(args[0],PostSettings::MinEV,PostSettings::MaxEV);
@@ -638,7 +643,9 @@ std::string CommandParser::Execute(const std::string& line, Camera& camera, Scen
         scene.post.exposure, PostSettings::Keys[int(scene.post.tone)], scene.post.dithering ? "on" : "off");
     const auto shadowInfo = std::format("[SHADOW] enabled={} bias={} texels",
         scene.shadow.enabled ? "on" : "off", scene.shadow.bias);
-    const auto renderInfo = std::format("[RENDER] path={}", scene.deferred ? "deferred" : "forward");
+    const auto renderInfo = std::format("[RENDER] view={} path={}",
+        !scene.showOcclusion ? "final" : scene.deferred ? "ssao" : "ssao (needs path=deferred)",
+        scene.deferred ? "deferred" : "forward");
     if (name.starts_with("render.")) return renderInfo;
     if (name.starts_with("shadow.")) return shadowInfo;
     if (name.starts_with("post.")) return postInfo;

@@ -34,7 +34,8 @@ bool Renderer::Initialize()
 {
     if (!program_.BuildFilesEx("Shaders/LTC/area.vert", "Shaders/LTC/area.frag") ||
         !surfaces_.BuildFilesEx("Shaders/LTC/area.vert", "Shaders/LTC/gbuffer.frag") ||
-        !lighting_.BuildFilesEx("Shaders/Post/display.vert", "Shaders/LTC/deferred.frag"))
+        !lighting_.BuildFilesEx("Shaders/Post/display.vert", "Shaders/LTC/deferred.frag") ||
+        !ssao_.BuildFilesEx("Shaders/Post/display.vert", "Shaders/SSAO/ssao.frag"))
         return false;
     if (!ltcMatrix_.LoadLtcDDS("Assets/LTC/ltc_mat.dds", Texture::LtcTable::Matrix) ||
         !ltcSchlick_.LoadLtcDDS("Assets/LTC/ltc_schlick.dds", Texture::LtcTable::Matrix) ||
@@ -66,7 +67,10 @@ bool Renderer::Initialize()
         (*program)["twoSided"] = 0;
     }
     const char* tables[] = {"gBase","gNormal","gMaterial","gDepth"};
-    for (int i=0; i<4; ++i) lighting_[tables[i]] = GBufferUnit+i;
+    for (auto* program : {&lighting_, &ssao_}) {
+        program->Bind();
+        for (int i=0; i<4; ++i) (*program)[tables[i]] = GBufferUnit+i;
+    }
     const char* samplers[]={"baseTex","normalTex","roughTex","metalTex","aoTex","heightTex"};
     for (auto* program : {&program_, &surfaces_}) {
         program->Bind();
@@ -219,6 +223,15 @@ void Renderer::BindLight(cy::GLSLProgram& program, const Scene& scene, const Cam
     program["modelSphere"] = cy::Vec4f(drawn_.pose.center,1.05f*scene.model->Radius()*scene.modelScale);
 }
 
+void Renderer::BindGBuffer(cy::GLSLProgram& program, const CameraFrame& frame)
+{
+    program.Bind();
+    gbuffer_.BindTextures(GBufferUnit);
+    program["view"] = frame.view;
+    program["clipPlanes"] = cy::Vec2f(Camera::Near, Camera::Far);
+    program["halfView"] = cy::Vec2f(1.f/frame.projection.cell[0], 1.f/frame.projection.cell[5]);
+}
+
 void Renderer::DrawSurfaces(cy::GLSLProgram& program, const Scene& scene, const CameraFrame& frame)
 {
     program.Bind();
@@ -262,6 +275,7 @@ void Renderer::Render(const Scene& scene, const Camera& camera, int width, int h
     catch (...) { restore(); throw; }
     const auto frame = camera.Frame(static_cast<float>(width) / height);
     UpdatePanel(scene.light);
+    const bool showOcclusion = scene.deferred && scene.showOcclusion;
     glViewport(0, 0, width, height);
     glEnable(GL_DEPTH_TEST);
     if (scene.deferred) {
@@ -273,14 +287,18 @@ void Renderer::Render(const Scene& scene, const Camera& camera, int width, int h
         DrawSurfaces(surfaces_, scene, frame);
         glDisable(GL_FRAMEBUFFER_SRGB);
 
+        glDisable(GL_DEPTH_TEST);
+        if (showOcclusion) { // Before the emitter joins the depth. It would darken the floor.
+            gbuffer_.BindOcclusion();
+            BindGBuffer(ssao_, frame);
+            ssao_["radius"] = .5f*scene.modelScale; // A quarter of the longest side of the model.
+            fullScreen_.Draw();
+        }
+
         // Second pass: one triangle over the screen lights every pixel once.
         gbuffer_.BindLight();
-        glDisable(GL_DEPTH_TEST);
         BindLight(lighting_, scene, frame, shadowPoints);
-        gbuffer_.BindTextures(GBufferUnit);
-        lighting_["view"] = frame.view;
-        lighting_["clipPlanes"] = cy::Vec2f(Camera::Near, Camera::Far);
-        lighting_["halfView"] = cy::Vec2f(1.f/frame.projection.cell[0], 1.f/frame.projection.cell[5]);
+        BindGBuffer(lighting_, frame);
         fullScreen_.Draw();
         glEnable(GL_DEPTH_TEST);
         hdr_.Bind(); // Same color and depth, so the emitter is hidden correctly.
@@ -315,8 +333,9 @@ void Renderer::Render(const Scene& scene, const Camera& camera, int width, int h
     post_["exposureEV"] = scene.post.exposure;
     post_["tone"] = int(scene.post.tone);
     post_["ditherOutput"] = int(scene.post.dithering);
+    post_["gray"] = int(showOcclusion);
     glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, hdr_.Color());
+    glBindTexture(GL_TEXTURE_2D, showOcclusion ? gbuffer_.Occlusion() : hdr_.Color());
     fullScreen_.Draw();
     glBindTexture(GL_TEXTURE_2D, 0);
     glEnable(GL_DEPTH_TEST);
