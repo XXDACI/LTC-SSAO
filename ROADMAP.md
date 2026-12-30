@@ -99,3 +99,4 @@
 - [x] 第一步，硬阴影。从灯的中心画一张深度图，影子落在地板和模型自己身上。含面板开关、Bias、Reset、Debug Log 命令和 LTC11 预设。[操作指南](README.md#phase-19--模型的影子) · [实测图](Docs/Phase19/shadow.png)
 - [x] 第二步，软阴影。从灯面上 1 到 64 个点各画一张深度图，按漫反射和镜面反射分别加权后与 LTC 合成，影子随灯的大小变软。含 Area Light 的 Shadow points 滑条、light.points 命令和 LTC12 预设。[1 个点与 32 个点](Docs/Phase19/soft.png)
 - [x] 第三步，消除重影。每个点的影子加一条随距离变宽的 PCF 软边，相邻的影子连成一片。1 个点仍是硬影子。[前后对比](Docs/Phase19/blend.png)
+- [x] 第四步，消除模型身上一格一格的黑三角。影子改用与光照相同的平滑法线。[前后对比](Docs/Phase19/smooth.png)

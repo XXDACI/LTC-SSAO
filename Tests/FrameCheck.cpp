@@ -1006,6 +1006,25 @@ void CheckShadows()
     const int hard=step(1,"blend-1.rgba"), few=step(8,nullptr), many=step(32,"blend-32.rgba");
     std::cout<<"Largest floor step, 1, 8 and 32 points: "<<hard<<' '<<few<<' '<<many<<std::endl;
     Require(hard>50 && few<hard/4 && many<=5,"shadow layers are visible");
+
+    // The model is lit with smooth normals. Its shadow must not follow the flat
+    // triangles, so what it takes away has no jumps between pixels of the belly.
+    camera.SetOrbit(-100,25,3);
+    camera.SetTarget({0,.6f,0});
+    points=32;
+    const auto dark=shot("belly.rgba");
+    scene.shadow.enabled=false;
+    const auto bright=shot(nullptr);
+    scene.shadow.enabled=true;
+    int jumps=0, shaded=0;
+    for (int y=165;y<440;++y) for (int x=400;x<565;++x) {
+        const size_t i=4*(size_t(W)*y+x);
+        const auto taken=[&](size_t k) { return bright[k]-dark[k]; };
+        shaded+=taken(i)>5;
+        jumps+=(std::max)(std::abs(taken(i)-taken(i+4)),std::abs(taken(i)-taken(i-4*W)))>8;
+    }
+    std::cout<<"Belly pixels: "<<shaded<<" shaded, "<<jumps<<" jumps"<<std::endl;
+    Require(shaded>1000 && jumps<150,"flat triangles show in the shadow");
     points=1;
 
     // Every point lies on the light, and the points are balanced around it.

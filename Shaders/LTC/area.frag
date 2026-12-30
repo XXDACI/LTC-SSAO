@@ -445,7 +445,7 @@ void main()
     // so the weights use a lobe at least that wide.
     float gap = pointSpacing / length(lightCenter - P);
     vec2 wide = vec2(clamp(sqrt(gap), surfaceRoughness, 1.0), theta / (0.5 * pi));
-    vec2 shadow = SoftShadow(P, face, worldToLocal,
+    vec2 shadow = SoftShadow(P, drawModel ? N : face, worldToLocal, // Smooth like the light, or single triangles turn black.
                              unpackLtc(texture(ltc_mat, wide * LUT_SCALE + LUT_BIAS)));
     terms *= shadow;
     schlick *= shadow.y;
