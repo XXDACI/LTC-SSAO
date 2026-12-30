@@ -1,6 +1,6 @@
 # LTC + SSAO
 
-这是从 CS5610 期末演示独立出来的实时渲染项目。当前支持运行时导入静态 OBJ 和 FBX、六种形状和三轴旋转的 LTC 面光源、UE 风格自由相机和轨道参数、移动灯光演示、模型的硬边影子、PBR 地板材质、法线与视差贴图和 Dear ImGui 三窗停靠布局。后续功能见[开发路线图](ROADMAP.md)。
+这是从 CS5610 期末演示独立出来的实时渲染项目。当前支持运行时导入静态 OBJ 和 FBX、六种形状和三轴旋转的 LTC 面光源、UE 风格自由相机和轨道参数、移动灯光演示、随灯的大小变软的影子、PBR 地板材质、法线与视差贴图和 Dear ImGui 三窗停靠布局。后续功能见[开发路线图](ROADMAP.md)。
 
 ## 构建
 
@@ -17,11 +17,20 @@ Pop-Location
 
 程序按工作目录读取文件。部署时保留可执行文件旁的 `Shaders/LTC/`、`Assets/LTC/`、`Assets/Floors/`、`Assets/Models/`、`Shaders/Post/`、`Shaders/Shadow/`、`ImGuizmo-LICENSE.txt`、`ufbx-LICENSE.txt`、`glew32.dll` 和 `freeglut.dll`。只改 shader 时使用“生成项目”并核对输出目录，勿直接编辑 build 下的副本。
 
-## Phase 19 第一步  模型的影子
+## Phase 19  模型的影子
 
-![左关右开](Docs/Phase19/shadow.png)
+![左边 1 个点，右边 32 个点](Docs/Phase19/soft.png)
 
-加载一个模型，影子默认就开着。在左侧找到最下面的 **7. Shadows**。
+加载一个模型，影子默认就开着，而且是软的。灯越大，影子越软。贴近物体的影子清楚，越远越淡。
+
+在左侧 **2. Area Light** 里调 **Shadow points**，范围 1 到 64，默认 32。它是灯面上用来看模型的点数。
+
+- 1 个点只从灯的中心看，影子是硬的，适合对比。
+- 点越多，影子的过渡越平滑。[4、16、32、64 个点的对比](Docs/Phase19/points.png)
+- 点数不决定影子有多软，那由灯的大小和物体离地面的远近决定。[小灯和大灯](Docs/Phase19/size.png)
+- 滑条下面显示深度图占用的显存。32 个点 128 MiB，64 个点 256 MiB。**Reset light** 还原成 32。[面板](Docs/Phase19/light.png)
+
+最下面的 **7. Shadows** 管开关和 Bias。
 
 - **Enable shadows** 开关影子。关掉后画面和加影子以前一样。
 - **Bias** 把被检查的点从表面抬起来一点，单位是深度图的格子，范围 0 到 10，默认 2。调到 0 会看见模型身上出现条纹，调得太大影子会跟物体脱开。
@@ -29,9 +38,11 @@ Pop-Location
 
 移动、旋转灯或模型，影子每帧跟着更新。影子落在地板和模型自己身上。Ambient 补光不受影子影响，默认 Ambient 为 0，影子里是全黑。
 
-[模型自己身上的影子与 Bias 0 的条纹](Docs/Phase19/self.png) · [移动灯](Docs/Phase19/move.png) · [面板](Docs/Phase19/panel.png)
+以下三张是 1 个点时拍的。[关和开](Docs/Phase19/shadow.png) · [模型自己身上的影子与 Bias 0 的条纹](Docs/Phase19/self.png) · [移动灯](Docs/Phase19/move.png) · [Shadows 面板](Docs/Phase19/panel.png)
 
 ```text
+light.points 1
+light.points 32
 shadow.info
 shadow.enabled off
 shadow.enabled on
@@ -39,13 +50,15 @@ shadow.bias 2
 shadow.reset
 ```
 
-LTC11 预设保存开关和 Bias。读取 LTC1 至 LTC10 时，影子设置保持当前值。
+LTC12 预设保存点数、开关和 Bias。读取 LTC11 时点数保持当前值，读取 LTC1 至 LTC10 时影子设置全部保持当前值。
 
-**实现**。Renderer::DrawShadowMap 每帧从灯的中心画一张 2048² 的 32 位深度图，占 16 MiB，视野按模型包围球收紧。Shaders/LTC/area.frag 里的 Visibility 把当前点换到灯的画面里比较远近，结果只乘直接光。没有模型或关掉影子时不画深度图。
+**实现**。AreaLight::SurfacePoints 把点均匀撒在灯的真实形状里。Renderer::DrawShadowMaps 从每个点画一张 32 位深度图，存进 Graphics/ShadowMaps 的一个 Texture Array，视野按模型包围球收紧。1 个点用 2048²，更多点用 1024²。灯、模型和点数都没变时不重画，只转镜头不会增加这部分开销。Shaders/LTC/area.frag 里的 Visibility 判断一个点看不看得见，SoftShadow 按每个点对漫反射和镜面反射的贡献加权，得到两个比例，再乘 LTC 的结果。影子不可能到达的像素直接跳过。
 
-**边界**。影子只从灯的中心一个点计算，所以边是硬的，灯的大小和形状不会改变影子的软硬。灯钻进模型包围球以后，深度图只看灯朝向的 152 度，其余方向的遮挡会漏掉。随灯变大而变软的影子是 Phase 19 的下一步，尚未实现。耗时没有测出可靠数字，留给 Phase 17。
+**边界**。灯很大或凑得很近时，32 个点仍能看出一层层的边，可以调到 64。灯钻进模型包围球以后，深度图只看灯朝向的 152 度，其余方向的遮挡会漏掉。镜面反射的加权是近似，光滑地板上会用比真实更宽的反射范围来避免格子状的影子。
 
-**验证**。Tests/FrameCheck.cpp 中的 CheckShadows 用一块竖板核对影子边缘的位置，再用 CPU 从每个采样点朝灯中心发射射线，与画面逐点对照。茶壶和圆环四组共 11956 个点，4 个不同，影子边缘的过渡像素不计入。x64 与 Win32 的 Debug、Release 均通过。
+**耗时**。测试程序在 RTX 5090 笔记本显卡、1920×1080 下逐帧等待 GPU 的中位数。关闭影子 15.6 ms，1 个点 15.9 ms，16 个点 17.4 ms，32 个点 19.5 ms，64 个点 23.4 ms。凑近茶壶时 32 个点 23.2 ms，64 个点 30.9 ms。每帧移动灯最多再加约 1.2 ms。系统测量留给 Phase 17。
+
+**验证**。Tests/FrameCheck.cpp 中的 CheckShadows 用一块竖板核对影子边缘的位置，再用 CPU 从每个采样点朝灯中心发射射线，与画面逐点对照。茶壶和圆环四组共 11956 个点，4 个不同，影子边缘的过渡像素不计入，这部分用 1 个点。软影子另用朝整个灯面发射的射线核对地板漫反射，矩形、星形、椭圆、三角四种情况下，32 个点的均方根误差约 0.012，1 个点为 0.10 到 0.12。x64 与 Win32 的 Debug、Release 均通过。
 
 ## Phase 11.1  在视口里摆放模型
 
@@ -247,7 +260,7 @@ material.info
 - **POM** 使用高度图的红通道，白高黑低。Depth 调节视差。关闭、Depth 为零、缺少或停用 Height 时保留原 UV。低角度按住右键用 A/D 移动更容易看到深度。只影响表面的采样，不改变几何、轮廓、深度缓冲或碰撞。
 - **Texture maps** 每行都能 Load、Replace、Clear 和独立启停。悬停可查看来源。支持 PNG、JPEG、BMP、TIFF，最大 4096² 像素总量，单边最多 8192。导入前先切到 Plain 可从空白开始。仅 Base color 按 sRGB 解码。其余按线性数据读取，标量图各自取 R，不自动拆分 ORM。Tiling 为 1 时每四个场景单位重复一次。
 - **Base color** 为底色乘数。Roughness 无图时直接使用，带图时 0.5 保持原值，其余值作偏移。Metallic 图存在并启用时取代滑条。F0 为非金属垂直入射反射率。AO 只调制 Ambient 漫反射补光，所有内置材质和 Floor demo 默认 Ambient 为 0，灯后地板保持黑色。需要补光时调高 Ambient。旧存档保留原补光值，输入 `material.ambient 0` 即可关闭。默认使用 Phase 6 Fresnel，可关闭重现常量 F0。
-- **Presets** 保存 LTC11。LTC1 至 LTC7 读取时底色增益沿用 1。内置贴图相对程序工作目录，自定义贴图记录绝对路径。移动外部文件后加载会报告缺图并使用回退值。替换失败保留原图。LTC1 至 LTC4 兼容旧着色模式，切换到 Legacy 可复现实验。
+- **Presets** 保存 LTC12。LTC1 至 LTC7 读取时底色增益沿用 1。内置贴图相对程序工作目录，自定义贴图记录绝对路径。移动外部文件后加载会报告缺图并使用回退值。替换失败保留原图。LTC1 至 LTC4 兼容旧着色模式，切换到 Legacy 可复现实验。
 
 在 Debug Log 中逐条输入。路径可包含空格。
 
@@ -332,6 +345,7 @@ load wide
 | `help` / `info` / `history` | 查看命令、全部参数或最近 32 条输入 |
 | `light.width` / `light.height` / `light.size` | 宽、高各为 0.2 到 10。一次设置两个值可用 `light.size 4 2` |
 | `light.intensity` | 强度 0 到 10，默认 2 |
+| `light.points` | 灯面上计算影子的点数，1 到 64 的整数，默认 32 |
 | `material.roughness` | 粗糙度 0.02 到 1 |
 | `light.sweep` / `light.phase` | on 或 off 播放或暂停。phase 取 0 到 1，设置后暂停 |
 | `light.color` / `material.diffuse` / `material.specular` | 分别设置灯色、旧版漫反射色和镜面色。后两条会切到旧版模式。RGB 各分量为 0 到 1，如 `light.color 1 0.5 0.25` |
@@ -358,8 +372,8 @@ LTC4 保存灯色、周期位置和静态材质颜色，加载后暂停。LTC1 �
 - `Camera/Camera.cpp` 维护机位和目标点，计算自由移动、原地转向、轨道构图和投影视图矩阵。
 - `Scene/AreaLight.cpp` 维护灯板几何与运动。方向键调整宽高，Page Up / Page Down 调整强度。
 - `Scene/Material.cpp` 维护地板材质。方括号调粗糙度。已移除数字键 1、2 的自动变色功能。Ctrl + Shift + R 复位，Esc 在拖动时取消操作，空闲时退出。
-- `Renderer/Renderer.cpp` 先画灯视角的深度图，再绑定 LUT 和 uniform，绘制地板、模型与灯板。`Shaders/Shadow/` 是深度图用的着色器。`Graphics/` 负责 VAO、VBO 和 DDS 纹理的生命周期。
-- `Shaders/LTC/area.frag` 按需裁剪几何地板、局部法线和变换余弦半球，再沿边积分，最后乘 `Visibility` 给出的遮挡结果。AreaLight 提供共用轮廓，星形显示用十个三角形，光照用五个凸四边形。`Debug/DebugOverlay.cpp` 只用于旧画面回归测试。
+- `Renderer/Renderer.cpp` 需要时先画灯面各点的深度图，再绑定 LUT 和 uniform，绘制地板、模型与灯板。`Shaders/Shadow/` 是深度图用的着色器。`Graphics/` 负责 VAO、VBO、DDS 纹理和深度图数组的生命周期。
+- `Shaders/LTC/area.frag` 按需裁剪几何地板、局部法线和变换余弦半球，再沿边积分，最后乘 `SoftShadow` 给出的可见比例。AreaLight 提供共用轮廓，星形显示用十个三角形，光照用五个凸四边形。`Debug/DebugOverlay.cpp` 只用于旧画面回归测试。
 
 ## 验证
 

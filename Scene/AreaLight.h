@@ -23,6 +23,10 @@ public:
     static constexpr const char* Keys[] = {"rectangle","disk","ellipse","triangle","polygon","star"};
     static constexpr int MaxVertices = 32;
     static constexpr float MinInner = .10f, MaxInner = .78f;
+    // Shadows look at the scene from this many points spread over the light.
+    // One point is the center and gives a hard shadow.
+    static constexpr int MaxShadowPoints = 64;
+    int shadowPoints = 32;
     Shape shape = Shape::Rectangle;
     int sides = 6;
     float innerRatio = .40f;
@@ -37,6 +41,9 @@ public:
     // Clockwise outline as seen from the emitting side.
     using Corners = std::vector<cy::Vec3f>;
     Corners GetCorners() const;
+    // Evenly spread over the area inside the outline.
+    std::vector<cy::Vec3f> SurfacePoints(int count) const;
+    float Area() const;
     void SetSize(float width, float height);
     void SetIntensity(float value);
 

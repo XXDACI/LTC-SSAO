@@ -15,11 +15,14 @@ struct PostSettings {
     bool dithering = true;
 };
 
-// Phase 19, first step: one depth map seen from the center of the light.
+// Phase 19: one depth map per shadow point on the area light.
 struct ShadowSettings {
     static constexpr float MaxBias = 10;
     bool enabled = true;
     float bias = 2; // In shadow map texels, so it follows the model size.
+    // A single hard shadow needs a sharper map than many blended ones.
+    static constexpr int MapSize(int points) { return points > 1 ? 1024 : 2048; }
+    static constexpr int MemoryMiB(int points) { return points*(MapSize(points)/512)*(MapSize(points)/512); }
 };
 
 struct Scene {

@@ -33,16 +33,24 @@ uniform float albedoGain;
 uniform float metallic, dielectricF0, ambient, normalStrength, heightScale;
 uniform vec2 tileUV, offsetUV;
 
-// Depth of the model as seen from the center of the light.
-uniform bool useShadow;
-uniform sampler2DShadow shadowMap;
-uniform mat4 lightMatrix;
-uniform float shadowOffset;
+// Depth of the model as seen from each shadow point on the light.
+const int MAX_POINTS = 64; // AreaLight::MaxShadowPoints
+struct LightPoint {
+    mat4 matrix;
+    vec4 eye; // xyz = position on the light, w = size of a texel at distance one.
+};
+layout(std140) uniform LightPoints { LightPoint points[MAX_POINTS]; };
+uniform int shadowPoints; // 0 = no shadows.
+uniform sampler2DArrayShadow shadowMaps;
+uniform float shadowBias;
+uniform float pointSpacing; // Typical distance between neighbouring points.
+uniform vec4 lightSphere, modelSphere; // Bounds, xyz = center, w = radius.
 
-// 1 = the center of the light is visible from P, 0 = the model is in the way.
-float Visibility(vec3 P, vec3 face)
+// 1 = point i of the light is visible from P, 0 = the model is in the way.
+float Visibility(int i, vec3 P, vec3 face)
 {
-    if (!useShadow) return 1.0;
+    mat4 lightMatrix = points[i].matrix;
+    float shadowOffset = shadowBias * points[i].eye.w;
     float range = (lightMatrix * vec4(P, 1.0)).w;
     if (range <= 0.0) return 1.0;
     // Lift the point off its own surface by a few texels, measured at its distance.
@@ -50,7 +58,49 @@ float Visibility(vec3 P, vec3 face)
     vec3 uv = q.xyz / q.w * 0.5 + 0.5;
     // The map covers the whole model. Nothing outside it can block the light.
     if (any(lessThan(uv.xy, vec2(0.0))) || any(greaterThan(uv.xy, vec2(1.0)))) return 1.0;
-    return textureLod(shadowMap, vec3(uv.xy, min(uv.z, 1.0)), 0.0);
+    return texture(shadowMaps, vec4(uv.xy, float(i), min(uv.z, 1.0))); // One level, so derivatives never matter.
+}
+
+// Light arriving from direction v under a clamped cosine lobe. All points share
+// the plane of the light, so its own cosine is the same factor over length(v).
+float Lobe(vec3 v)
+{
+    float d2 = dot(v, v);
+    return max(v.z, 0.0) / (d2 * d2);
+}
+
+// False when no line from P to the light can touch the model. At fraction t of
+// the way, such lines lie within t * lightSphere.w of the line to the center.
+bool MayBeShadowed(vec3 P)
+{
+    vec3 a = P - modelSphere.xyz, b = lightSphere.xyz - P;
+    float A = dot(b, b) - lightSphere.w * lightSphere.w;
+    if (A <= 0.0) return true;
+    float B = dot(a, b) - modelSphere.w * lightSphere.w;
+    float t = clamp(-B / A, 0.0, 1.0);
+    return length(a + t * b) <= modelSphere.w + t * lightSphere.w;
+}
+
+// The unblocked fraction of the light. x = diffuse, y = specular.
+// A bright direction counts more, so both lobes weight the points themselves.
+vec2 SoftShadow(vec3 P, vec3 face, mat3 worldToLocal, mat3 Minv)
+{
+    if (shadowPoints == 0 || !MayBeShadowed(P)) return vec2(1.0);
+    vec2 lit = vec2(0.0), total = vec2(0.0);
+    float plain = 0.0;
+    for (int i = 0; i < shadowPoints; ++i) {
+        float v = Visibility(i, P, face);
+        vec3 toLight = points[i].eye.xyz - P;
+        vec3 L = worldToLocal * toLight;
+        plain += v;
+        if (L.z <= 0.0 || dot(toLight, face) <= 0.0) continue;
+        vec2 w = vec2(Lobe(L), Lobe(Minv * L));
+        lit += v * w;
+        total += w;
+    }
+    // Without a usable weight, every point counts the same.
+    float diffuse = total.x > 0.0 ? lit.x / total.x : plain / float(shadowPoints);
+    return vec2(diffuse, total.y > 0.0 ? lit.y / total.y : diffuse);
 }
 
 bool mapped(int bit) { return (mapMask & bit) != 0; }
@@ -169,7 +219,16 @@ float integrateWarp(vec3 local[CAP], int count, mat3 inv)
     return IntegratePolygon(warped, size);
 }
 
-vec2 LTC_Evaluate(vec3 N, vec3 V, vec3 P, mat3 Minv, vec4 extra, float weight, out float schlick)
+// Tangent space with the view direction in its XZ plane.
+mat3 LocalFrame(vec3 N, vec3 V)
+{
+    vec3 tangent = V - N * dot(V, N);
+    vec3 axis = abs(N.z) < 0.95 ? vec3(0,0,1) : vec3(0,1,0);
+    vec3 T1 = length(tangent) < 1e-5 ? normalize(cross(N,axis)) : normalize(tangent);
+    return transpose(mat3(T1, cross(N, T1), N));
+}
+
+vec2 LTC_Evaluate(mat3 worldToLocal, vec3 P, mat3 Minv, vec4 extra, float weight, out float schlick)
 {
     schlick = 0.0;
     // Reject the non-emitting half-space geometrically. Roundoff in a nearly
@@ -179,10 +238,6 @@ vec2 LTC_Evaluate(vec3 N, vec3 V, vec3 P, mat3 Minv, vec4 extra, float weight, o
     vec3 front = cross(lightCorners[2 * stepIndex] - lightCorners[0],
                        lightCorners[stepIndex] - lightCorners[0]);
     if (!twoSided && dot(front, P - lightCorners[0]) <= 0.0) return vec2(0.0);
-    vec3 tangent = V - N * dot(V, N);
-    vec3 axis = abs(N.z) < 0.95 ? vec3(0,0,1) : vec3(0,1,0);
-    vec3 T1 = length(tangent) < 1e-5 ? normalize(cross(N,axis)) : normalize(tangent);
-    mat3 worldToLocal = transpose(mat3(T1, cross(N, T1), N));
     // Each star sector is a convex quad: center, inner, tip, inner.
     // Cut each separately so even a split silhouette needs no artificial bridges.
     vec2 terms = vec2(0.0);
@@ -318,11 +373,19 @@ void main()
                                 * smoothstep(0.0,0.6,theta) : 0.0;
     vec4 extra = weight > 0.0 ? textureLod(ltc_schlick,uv,0.0) : vec4(0.0);
     float schlick;
-    vec2 terms = LTC_Evaluate(N, V, P, unpackLtc(t), extra, weight, schlick);
+    mat3 worldToLocal = LocalFrame(N, V);
+    vec2 terms = LTC_Evaluate(worldToLocal, P, unpackLtc(t), extra, weight, schlick);
     // R = original amplitude, G = Schlick-weighted amplitude on the same grid.
     vec2 amp = texture(ltc_mag, uv).rg;
     // LTC assumes nothing blocks the light. Ambient fill keeps its own path.
-    vec3 direct = emission * Visibility(P, face);
+    // A lobe narrower than the gaps between the points would show each of them,
+    // so the weights use a lobe at least that wide.
+    float gap = pointSpacing / length(lightCenter - P);
+    vec2 wide = vec2(clamp(sqrt(gap), surfaceRoughness, 1.0), theta / (0.5 * pi));
+    vec2 shadow = SoftShadow(P, face, worldToLocal,
+                             unpackLtc(texture(ltc_mat, wide * LUT_SCALE + LUT_BIAS)));
+    terms *= shadow;
+    schlick *= shadow.y;
     vec3 col;
     if (usePbr && useFresnel) {
         vec3 kS = clamp(f0 * amp.r + (1.0 - f0) * amp.g, 0.0, 1.0);
@@ -337,10 +400,10 @@ void main()
             energy = f0 * amp.r * mass + tail;
         }
         vec3 kD = diffuse * (1.0 - energy);
-        col = direct * (kD * terms.x + spec) + kD * indirect;
+        col = emission * (kD * terms.x + spec) + kD * indirect;
     } else {
         float spec = terms.y * amp.r;
-        col = direct * (diffuse * terms.x + f0 * spec) + diffuse * indirect;
+        col = emission * (diffuse * terms.x + f0 * spec) + diffuse * indirect;
     }
 
     FragColor = vec4(col, surfaceTag);

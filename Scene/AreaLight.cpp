@@ -77,3 +77,42 @@ AreaLight::Corners AreaLight::GetCorners() const
     }
     return points;
 }
+
+float AreaLight::Area() const
+{
+    const auto corners=GetCorners();
+    const auto center=Center();
+    float area=0;
+    for (size_t i=0; i<corners.size(); ++i)
+        area+=.5f*(corners[i]-center).Cross(corners[(i+1)%corners.size()]-center).Length();
+    return area;
+}
+
+std::vector<cy::Vec3f> AreaLight::SurfacePoints(int count) const
+{
+    const auto center=Center();
+    if (count<=1) return {center};
+    // Every shape is a fan of triangles around its center.
+    const auto corners=GetCorners();
+    const size_t n=corners.size();
+    std::vector<float> end(n);
+    float total=0;
+    for (size_t i=0; i<n; ++i) {
+        total+=(corners[i]-center).Cross(corners[(i+1)%n]-center).Length();
+        end[i]=total;
+    }
+    // A sunflower spiral. The golden ratio picks the direction by area and the
+    // square root keeps the points equally dense from the center to the edge.
+    std::vector<cy::Vec3f> points;
+    points.reserve(count);
+    for (int k=0; k<count; ++k) {
+        const float t=total*float(std::fmod((k+.5)*std::numbers::phi,1.0));
+        size_t i=0;
+        while (i+1<n && t>end[i]) ++i;
+        const float start=i ? end[i-1] : 0;
+        const float along=std::clamp((t-start)/(end[i]-start),0.f,1.f);
+        const auto edge=corners[i]+(corners[(i+1)%n]-corners[i])*along;
+        points.push_back(center+(edge-center)*std::sqrt((k+.5f)/count));
+    }
+    return points;
+}

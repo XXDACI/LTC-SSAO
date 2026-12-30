@@ -2,6 +2,7 @@
 #include "Camera/Camera.h"
 #include "Scene/Scene.h"
 #include "Graphics/Mesh.h"
+#include "Graphics/ShadowMaps.h"
 #include "Graphics/ViewportTarget.h"
 #include "Graphics/Texture.h"
 #include <cyGL.h>
@@ -16,7 +17,8 @@ public:
 
 private:
     void BindFloor(const Material& material);
-    bool DrawShadowMap(const Scene& scene);
+    // Returns the number of light points with a depth map, 0 without shadows.
+    int DrawShadowMaps(const Scene& scene);
     struct MapBinding {
         Texture texture;
         std::weak_ptr<const FloorImage> source;
@@ -32,9 +34,24 @@ private:
     Texture ltcMatrix_;
     Texture ltcAmplitude_;
     Texture ltcSchlick_;
-    static constexpr int ShadowSize = 2048;
+    // One camera on the light. The layout matches LightPoint in area.frag.
+    struct LightView {
+        cy::Matrix4f matrix;
+        cy::Vec3f eye;
+        float texel; // World size of one texel at distance one.
+    };
+    static LightView ViewFrom(const cy::Vec3f& eye, const cy::Vec3f& facing,
+                              const cy::Vec3f& center, float radius, int size);
+    // What the depth maps currently show. They are redrawn only on a change.
+    struct ShadowState {
+        std::weak_ptr<const Model> model;
+        Model::Pose pose;
+        float scale = 0;
+        std::vector<LightView> views;
+    };
+    ShadowState drawn_;
     cy::GLSLProgram depth_;
-    cy::GLRenderDepth2D shadowMap_;
+    ShadowMaps shadowMaps_;
     Mesh floor_;
     Mesh panel_;
     std::optional<AreaLight> uploadedLight_;

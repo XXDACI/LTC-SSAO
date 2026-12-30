@@ -704,8 +704,8 @@ Connections: {
     std::cout<<"Model CPU, Unicode load, rollback, lighting and lifetime checks passed."<<std::endl;
 }
 
-// Phase 19, first step. The hard shadow is checked against plane geometry and
-// against rays traced on the CPU, neither of which uses the depth map.
+// Phase 19. One point gives the hard shadow, checked against plane geometry and
+// rays traced on the CPU. More points are checked against rays to the whole light.
 void CheckShadows()
 {
     constexpr int W=960, H=540;
@@ -719,7 +719,10 @@ void CheckShadows()
         if (result.starts_with("[ERROR]")) throw std::runtime_error(result);
         return result;
     };
+    Require(scene.light.shadowPoints==32,"default shadow points");
+    int points=1;
     auto shot=[&](const char* file=nullptr) {
+        scene.light.shadowPoints=points;
         renderer.Render(scene,camera,W,H);
         auto pixels=ReadFrame();
         if (file) {
@@ -792,6 +795,36 @@ void CheckShadows()
     pair(on,off);
     Require(on==off,"shadow left behind after clearing");
 
+    struct Occluder { std::vector<cy::Vec3f> p; cy::Vec3f center; float radius; };
+    auto occluder=[&](const char* path) {
+        const auto pose=scene.ModelPose();
+        const auto mesh=ReadObj(path);
+        Occluder o{{},pose.center,scene.model->Radius()*scene.modelScale};
+        for (auto k:mesh.indices)
+            o.p.push_back(pose.rotation*(mesh.vertices[k].position*scene.modelScale)+pose.translation);
+        return o;
+    };
+    auto trace=[](const Occluder& body, const cy::Vec3f& o, const cy::Vec3f& d, float limit, bool any, cy::Vec3f& n) {
+        const auto& p=body.p;
+        const auto c=body.center-o;
+        const float along=c.Dot(d);
+        if ((c-d*along).Length()>body.radius*1.001f) return limit;
+        for (size_t i=0;i<p.size();i+=3) {
+            const auto e=p[i+1]-p[i], f=p[i+2]-p[i], h=d.Cross(f);
+            const float det=e.Dot(h);
+            if (std::abs(det)<1e-14f) continue;
+            const auto s=o-p[i];
+            const float u=s.Dot(h)/det;
+            if (u<0 || u>1) continue;
+            const auto q=s.Cross(e);
+            const float v=d.Dot(q)/det, t=f.Dot(q)/det;
+            if (v<0 || u+v>1 || t<=0 || t>=limit) continue;
+            limit=t;
+            n=e.Cross(f);
+            if (any) return limit;
+        }
+        return limit;
+    };
     // Self shadowing and curved outlines against brute-force rays.
     auto compare=[&](const char* path, const std::string& scale, float phase, float bias) {
         scene={};
@@ -809,30 +842,7 @@ void CheckShadows()
         const auto pose=scene.ModelPose();
         camera.SetTarget(pose.center);
         pair(on,off);
-        const auto mesh=ReadObj(path);
-        std::vector<cy::Vec3f> p;
-        for (auto k:mesh.indices) p.push_back(pose.rotation*(mesh.vertices[k].position*size)+pose.translation);
-        const float radius=scene.model->Radius()*size;
-        const auto trace=[&](const cy::Vec3f& o, const cy::Vec3f& d, float limit, bool any, cy::Vec3f& n) {
-            const auto c=pose.center-o;
-            const float along=c.Dot(d);
-            if ((c-d*along).Length()>radius*1.001f) return limit;
-            for (size_t i=0;i<p.size();i+=3) {
-                const auto e=p[i+1]-p[i], f=p[i+2]-p[i], h=d.Cross(f);
-                const float det=e.Dot(h);
-                if (std::abs(det)<1e-14f) continue;
-                const auto s=o-p[i];
-                const float u=s.Dot(h)/det;
-                if (u<0 || u>1) continue;
-                const auto q=s.Cross(e);
-                const float v=d.Dot(q)/det, t=f.Dot(q)/det;
-                if (v<0 || u+v>1 || t<=0 || t>=limit) continue;
-                limit=t;
-                n=e.Cross(f);
-                if (any) return limit;
-            }
-            return limit;
-        };
+        const auto mesh=occluder(path);
         const auto frame=camera.Frame(float(W)/H);
         const auto inverse=frame.viewProjection.GetInverse();
         const auto eye=camera.Position(), lamp=scene.light.Center();
@@ -844,7 +854,7 @@ void CheckShadows()
             const auto d=(cy::Vec3f(far4.x,far4.y,far4.z)/far4.w-eye).GetNormalized();
             cy::Vec3f n(0,1,0);
             const float ground=d.y<0 ? -eye.y/d.y : 1e9f;
-            const float t=trace(eye,d,ground,false,n);
+            const float t=trace(mesh,eye,d,ground,false,n);
             if (t>1e8f) continue;
             if (d.z<0 && (lamp.z-eye.z)/d.z<t) continue; // The panel may be in front.
             if (n.Dot(d)>0) n=-n;
@@ -852,7 +862,7 @@ void CheckShadows()
             const auto to=lamp-hit;
             cy::Vec3f unused;
             const float distance=to.Length();
-            const bool blocked=trace(hit,to/distance,distance,true,unused)<distance;
+            const bool blocked=trace(mesh,hit,to/distance,distance,true,unused)<distance;
             const bool bad=blocked!=(on[i]==0);
             (t<ground ? body : floor)++;
             shade+=blocked;
@@ -872,6 +882,143 @@ void CheckShadows()
     Require(compare(torus,"1",.84f,2)<.01f,"torus shadow");
     Require(compare(torus,"0.25",0,2)<.02f,"small torus shadow");
 
+    // Soft shadows. On a diffuse floor the lit fraction is an integral over the
+    // light. A dense grid of rays gives it without depth maps or SurfacePoints.
+    auto soft=[&](const char* path, AreaLight::Shape shape, float width, float height, float phase, float limit) {
+        scene={};
+        run(std::string("model.load ")+path);
+        run("model.rotation 0 35 0");
+        run("material.diffuse 1 1 1");
+        run("material.specular 0 0 0");
+        run("post.tone linear");
+        run("post.dither off");
+        scene.light.SetShape(shape);
+        scene.light.SetSize(width,height);
+        scene.light.Seek(phase);
+        camera=Camera{};
+        camera.SetFov(50);
+        camera.SetOrbit(0,70,9);
+        camera.SetTarget({-.3f*scene.light.Center().x,0,4});
+        const auto mesh=occluder(path);
+        const auto corners=scene.light.GetCorners();
+        const auto inside=[&](float x, float y) {
+            bool in=false;
+            for (size_t i=0,j=corners.size()-1;i<corners.size();j=i++) {
+                const auto &a=corners[i], &b=corners[j];
+                if ((a.y>y)!=(b.y>y) && x<(b.x-a.x)*(y-a.y)/(b.y-a.y)+a.x) in=!in;
+            }
+            return in;
+        };
+        std::vector<cy::Vec3f> lamp;
+#ifdef _DEBUG
+        constexpr int G=8;
+#else
+        constexpr int G=16;
+#endif
+        const auto c=scene.light.Center();
+        for (int i=0;i<G;++i) for (int j=0;j<G;++j) {
+            const float x=c.x+width*((i+.5f)/G-.5f), y=c.y+height*1.34f*((j+.5f)/G-.5f);
+            if (inside(x,y)) lamp.push_back({x,y,c.z});
+        }
+        const auto inverse=camera.Frame(float(W)/H).viewProjection.GetInverse();
+        const auto eye=camera.Position();
+        // Brightest unclipped exposure.
+        run("shadow.enabled off");
+        for (scene.light.SetIntensity(.5f);scene.light.Intensity()<9;scene.light.SetIntensity(scene.light.Intensity()*1.3f)) {
+            const auto p=shot();
+            if (*std::max_element(p.begin(),p.end(),[](auto a,auto b){return (a==255?0:a)<(b==255?0:b);})>235) break;
+        }
+        const auto open=shot();
+        run("shadow.enabled on");
+        struct Probe { size_t i; float expected; };
+        std::vector<Probe> probes;
+        for (int y=9;y<H;y+=24) for (int x=9;x<W;x+=24) {
+            const size_t i=4*(size_t(W)*y+x);
+            if (open[i]<60 || open[i]>250) continue;
+            const auto far4=inverse*cy::Vec4f(2*(x+.5f)/W-1,2*(y+.5f)/H-1,1,1);
+            const auto d=(cy::Vec3f(far4.x,far4.y,far4.z)/far4.w-eye).GetNormalized();
+            cy::Vec3f unused;
+            const float ground=-eye.y/d.y;
+            if (d.y>=0 || trace(mesh,eye,d,ground,true,unused)<ground) continue;
+            const auto hit=eye+d*ground;
+            float lit=0, all=0;
+            for (const auto& point:lamp) {
+                const auto to=point-hit;
+                const float r=to.Length();
+                if (to.y<=0) continue;
+                const float w=to.y/(r*r*r*r);
+                all+=w;
+                if (trace(mesh,hit,to/r,r,true,unused)>=r) lit+=w;
+            }
+            probes.push_back({i,lit/all});
+        }
+        int partial=0;
+        for (const auto& q:probes) partial+=q.expected>.02f && q.expected<.98f;
+        std::cout<<"Soft shadow "<<path<<' '<<AreaLight::Names[int(shape)]<<' '<<width<<'x'<<height<<" phase "<<phase
+                 <<": "<<probes.size()<<" probes, "<<partial<<" in penumbra, RMSE";
+        Require(probes.size()>200 && partial>20,"soft shadow coverage");
+        float error=0, hard=0;
+        for (int n : {1,2,4,8,16,32,64}) {
+            points=n;
+            const auto image=shot();
+            double sum=0;
+            for (const auto& q:probes) {
+                const double got=std::pow(image[q.i]/double(open[q.i]),2.2);
+                sum+=(got-q.expected)*(got-q.expected);
+            }
+            error=float(std::sqrt(sum/probes.size()));
+            if (n==1) hard=error;
+            if (n==32) Require(error<limit && error<.5f*hard,"32 shadow points");
+            std::cout<<' '<<n<<':'<<error;
+        }
+        std::cout<<std::endl;
+        Require(error<limit,"64 shadow points");
+        points=1;
+    };
+    using Shape=AreaLight::Shape;
+    soft(teapot,Shape::Rectangle,2.5f,2.5f,0,.04f);
+    soft(teapot,Shape::Star,4,4,0,.04f);
+    soft(torus,Shape::Ellipse,5,1.5f,.1f,.04f);
+    soft(torus,Shape::Triangle,3,3,0,.04f);
+
+    // Every point lies on the light, and the points are balanced around it.
+    for (int i=0;i<int(std::size(AreaLight::Names));++i) {
+        AreaLight light;
+        light.SetShape(Shape(i));
+        light.yaw=20; light.pitch=30; light.roll=40;
+        const auto corners=light.GetCorners();
+        const auto normal=(corners[1]-light.Center()).Cross(corners[0]-light.Center()).GetNormalized();
+        cy::Vec3f mean(0.f);
+        const auto spread=light.SurfacePoints(64);
+        for (const auto& point:spread) {
+            Require(std::abs((point-light.Center()).Dot(normal))<1e-4f &&
+                    (point-light.Center()).Length()<=light.Width(),"shadow point off the light");
+            mean+=(point-light.Center())/64.f;
+        }
+        Require(spread.size()==64 && mean.Length()<.08f*light.Width(),"unbalanced shadow points");
+        Require(light.SurfacePoints(1)==std::vector<cy::Vec3f>{light.Center()},"one shadow point is the center");
+    }
+
+    // Reused depth maps must follow every change and survive a camera move.
+    scene={};
+    run(std::string("model.load ")+teapot);
+    points=32;
+    const auto first=shot();
+    scene.light.yaw=25;
+    Require(shot()!=first,"rotated light");
+    scene.light.yaw=0;
+    Require(shot()==first,"restored light");
+    points=7; shot(); points=32;
+    Require(shot()==first,"restored points");
+    const auto view=camera;
+    camera.SetOrbit(camera.Yaw()+40,camera.Pitch(),camera.Radius()); shot();
+    camera=view;
+    Require(shot()==first,"restored camera");
+    run(std::string("model.load ")+torus); shot();
+    run(std::string("model.load ")+teapot);
+    Require(shot()==first,"restored model");
+    points=1;
+
     // Pictures for the documentation.
     scene={};
     run(std::string("model.load ")+teapot);
@@ -885,11 +1032,30 @@ void CheckShadows()
     scene.light.Seek(.15); shot("shadow-right.rgba");
     scene.light.Seek(.85); shot("shadow-left.rgba");
     scene.light.Seek(0);
+    for (int n : {4,16,32,64}) {
+        points=n;
+        shot(("soft-"+std::to_string(n)+".rgba").c_str());
+    }
+    points=32;
+    scene.light.SetSize(.5f,.5f); scene.light.SetIntensity(10); scene.post.exposure=3; shot("soft-small.rgba");
+    scene.light.SetSize(6,4); scene.light.SetIntensity(6); scene.post.exposure=-1; shot("soft-large.rgba");
+    scene.light.SetSize(2.5f,2.5f); scene.post.exposure=0;
+    run("material.preset polished");
+    for (float r : {.05f,.3f}) for (int n : {1,32,64}) {
+        scene.floor.SetRoughness(r);
+        points=n;
+        shot(("gloss-"+std::to_string(int(r*100))+"-"+std::to_string(n)+".rgba").c_str());
+    }
+    scene.floor=Material{};
+    points=1;
     camera.SetOrbit(120,25,3.2f);
     camera.SetTarget({0,.5f,2.5f});
     run("shadow.enabled off"); shot("self-off.rgba");
     run("shadow.enabled on"); shot("self-on.rgba");
     run("shadow.bias 0"); shot("self-acne.rgba");
+    points=32;
+    run("shadow.bias 2"); shot("self-soft.rgba");
+    run("shadow.bias 0");
 
     // The light may be inside the model, or the scale beyond any depth range.
     for (float scale : {5.f,50.f,1e6f,1e15f,1.5e19f}) {
@@ -900,11 +1066,17 @@ void CheckShadows()
         Require(parser.Execute(bad,camera,scene).starts_with("[ERROR]") && scene.shadow.bias==0,"bad shadow command");
     run("shadow.enabled off");
     run("shadow.bias 3.5");
+    for (auto bad : {"light.points 0","light.points 65","light.points 2.5","light.points x"})
+        Require(parser.Execute(bad,camera,scene).starts_with("[ERROR]") && scene.light.shadowPoints==32,"bad point count");
+    run("light.points 12");
     run("save shadow");
     run("shadow.reset");
+    Require(scene.light.shadowPoints==12,"shadow reset changed the light");
+    run("light.reset");
+    Require(scene.light.shadowPoints==32,"light reset restores the points");
     Require(scene.shadow.enabled && scene.shadow.bias==2,"shadow defaults");
     run("load shadow");
-    Require(!scene.shadow.enabled && scene.shadow.bias==3.5f,"shadow preset");
+    Require(!scene.shadow.enabled && scene.shadow.bias==3.5f && scene.light.shadowPoints==12,"shadow preset");
     run("light.reset");
     run("material.reset");
     run("post.reset");
@@ -1329,14 +1501,27 @@ void CheckFloors()
     run("save floor");
     run("reset");
     run("load floor");
-    Require(original==shot() && info==run("info"),"LTC11 preset round trip");
+    Require(original==shot() && info==run("info"),"LTC12 preset round trip");
     std::ifstream current("framecheck-presets/ltc-floor.txt");
     std::string body((std::istreambuf_iterator<char>(current)), {});
-    Require(body.starts_with("LTC11\n"),"LTC11 format");
+    Require(body.starts_with("LTC12\n"),"LTC12 format");
     body.resize(body.rfind('\n',body.size()-2)+1);
     std::ofstream("framecheck-presets/ltc-badshadow.txt") << body << "1 10.5\n";
     Require(parser.Execute("load badshadow",camera,scene).starts_with("[ERROR]") &&
             run("info")==info,"bad shadow bias must not change scene");
+    for (auto bad : {"1 2\n","1 2 0\n","1 2 65\n"}) {
+        std::ofstream("framecheck-presets/ltc-badpoints.txt") << body << bad;
+        Require(parser.Execute("load badpoints",camera,scene).starts_with("[ERROR]") &&
+                run("info")==info,"bad shadow points must not change scene");
+    }
+    body.replace(0,5,"LTC11");
+    std::ofstream("framecheck-presets/ltc-old11.txt") << body << "0 3.5\n";
+    run("light.points 7");
+    run("load old11");
+    Require(!scene.shadow.enabled && scene.shadow.bias==3.5f && scene.light.shadowPoints==7,
+            "LTC11 keeps the current point count");
+    run("shadow.reset");
+    run("light.points 32");
     body.replace(0,5,"LTC10");
     std::ofstream("framecheck-presets/ltc-old10.txt") << body;
     run("shadow.enabled off");
@@ -1509,17 +1694,23 @@ void CheckPanel()
     drag(60,419+step,220,419+step);
     Require(scene.light.Intensity()==10,"intensity slider maximum");
     scene.light.SetIntensity(2);
-    drag(52,500+step,52,500+step);
+    drag(60,473+step,220,473+step);
+    Require(scene.light.shadowPoints==AreaLight::MaxShadowPoints,"shadow points slider maximum");
+    drag(60,473+step,8,473+step);
+    Require(scene.light.shadowPoints==1,"shadow points slider minimum");
+    scene.light.shadowPoints=32;
+    const float rows=step+ImGui::GetTextLineHeightWithSpacing(); // The slider and its memory line.
+    drag(52,500+step+rows,52,500+step+rows);
     Require(scene.light.Sweeping(), "play sweep");
-    drag(60,473+step,165,473+step);
+    drag(60,473+step+rows,165,473+step+rows);
     Require(!scene.light.Sweeping() && scene.light.Center().x < -3, "cycle slider");
-    drag(139,500+step,139,500+step);
+    drag(139,500+step+rows,139,500+step+rows);
     Require(scene.light.Center().x == 0, "center light");
-    drag(120,554,180,554);
+    drag(120,554+rows,180,554+rows);
     Require(scene.light.yaw>40,"light yaw slider");
-    drag(60,635,60,635);
+    drag(60,635+rows,60,635+rows);
     Require(scene.light.yaw==0,"reset rotation");
-    drag(60,609+4*step,167,609+4*step);
+    drag(60,609+4*step+rows,167,609+4*step+rows);
     Require(scene.floor.Roughness()>.65f,"floor roughness slider");
     scene.floor = {};
     drag(115,306,115,306); // Hide timing overlay for the material capture.

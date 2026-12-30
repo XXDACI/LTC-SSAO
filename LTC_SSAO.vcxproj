@@ -99,6 +99,8 @@
     <ClInclude Include="Debug\DebugOverlay.h" />
     <ClCompile Include="Graphics\Mesh.cpp" />
     <ClInclude Include="Graphics\Mesh.h" />
+    <ClCompile Include="Graphics\ShadowMaps.cpp" />
+    <ClInclude Include="Graphics\ShadowMaps.h" />
     <ClCompile Include="Graphics\ViewportTarget.cpp" />
     <ClInclude Include="Graphics\ViewportTarget.h" />
     <ClCompile Include="Graphics\Texture.cpp" />

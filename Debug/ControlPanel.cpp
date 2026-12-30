@@ -140,7 +140,7 @@ void CameraControls(Camera& camera, bool& showTiming)
     ImGui::Checkbox("Frame time", &showTiming);
 }
 
-void LightControls(AreaLight& light)
+void LightControls(AreaLight& light, bool shadows)
 {
     if (!SectionHeader("2.  Area Light", IM_COL32(120, 72, 16, 255))) return;
     using Shape=AreaLight::Shape;
@@ -173,6 +173,13 @@ void LightControls(AreaLight& light)
     }
     if (Slider("Intensity", power, 0, AreaLight::MaxIntensity)) light.SetIntensity(power);
     ImGui::ColorEdit3("Light color", &light.color.x, ImGuiColorEditFlags_NoOptions);
+    ImGui::BeginDisabled(!shadows);
+    ImGui::SliderInt("Shadow points",&light.shadowPoints,1,AreaLight::MaxShadowPoints,"%d",ImGuiSliderFlags_AlwaysClamp);
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("Points on the light that look for shadows.\n1: hard shadow from the center. More: smoother edges.\nThe model is drawn once per point when it or the light moves.");
+    ImGui::TextDisabled("%d x %d px depth, %d MiB",light.shadowPoints,
+        ShadowSettings::MapSize(light.shadowPoints),ShadowSettings::MemoryMiB(light.shadowPoints));
+    ImGui::EndDisabled();
     float phase = float(light.Phase()) * 100;
     if (ImGui::SliderFloat("Cycle", &phase, 0, 100, "%.1f%%", ImGuiSliderFlags_AlwaysClamp))
         light.Seek(phase / 100.0);
@@ -589,7 +596,7 @@ void ControlPanel::Controls(Scene& scene, Camera& camera)
         CameraControls(camera, showTiming_);
         ImGui::Spacing();
         if (focusFloor_ || focusLight_) ImGui::SetNextItemOpen(focusLight_);
-        LightControls(scene.light);
+        LightControls(scene.light,scene.shadow.enabled);
         ImGui::Spacing();
         if (focusFloor_ || focusLight_) {
             ImGui::SetNextItemOpen(true);

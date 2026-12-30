@@ -41,6 +41,7 @@ constexpr Command commands[] = {
     {"light.yaw","[-180..180]",1}, {"light.pitch","[-180..180]",1}, {"light.roll","[-180..180]",1},
     {"light.width", "[0.2..10]", 1}, {"light.height", "[0.2..10]", 1},
     {"light.size", "[width height]", 2}, {"light.intensity", "[0..10]", 1},
+    {"light.points", "[1..64]", 1},
     {"material.info"}, {"material.reset"},
     {"material.list"}, {"material.demo"}, {"material.preset","[key]",1},
     {"material.base","[r g b]",3}, {"material.metallic","[0..1]",1},
@@ -165,7 +166,7 @@ void Save(const fs::path& path, const Camera& camera, const Scene& scene)
     fs::create_directories(path.parent_path());
     std::ofstream file(path);
     file << std::setprecision(std::numeric_limits<float>::max_digits10);
-    file << "LTC11\n" << scene.light.Width() << ' ' << scene.light.Height() << ' '
+    file << "LTC12\n" << scene.light.Width() << ' ' << scene.light.Height() << ' '
          << scene.light.Intensity() << ' ' << scene.floor.Roughness() << '\n'
          << camera.Yaw() << ' ' << camera.Pitch() << ' ' << camera.Radius() << '\n'
          << camera.Position().x << ' ' << camera.Position().y << ' ' << camera.Position().z
@@ -184,7 +185,7 @@ void Save(const fs::path& path, const Camera& camera, const Scene& scene)
          << l.yaw << ' ' << l.pitch << ' ' << l.roll << '\n';
     file << scene.post.exposure << ' ' << PostSettings::Keys[int(scene.post.tone)]
          << ' ' << scene.post.dithering << '\n';
-    file << scene.shadow.enabled << ' ' << scene.shadow.bias << '\n';
+    file << scene.shadow.enabled << ' ' << scene.shadow.bias << ' ' << scene.light.shadowPoints << '\n';
     file.close();
     if (!file) throw std::runtime_error("Could not write preset.");
 }
@@ -196,7 +197,7 @@ std::string Load(const fs::path& path, Camera& camera, Scene& scene)
     std::string tag;
     float w, h, intensity, roughness, yaw, pitch, radius;
     if (!(file >> tag >> w >> h >> intensity >> roughness >> yaw >> pitch >> radius)
-        || (tag != "LTC1" && tag != "LTC2" && tag != "LTC3" && tag != "LTC4" && tag != "LTC5" && tag != "LTC6" && tag != "LTC7" && tag != "LTC8" && tag != "LTC9" && tag != "LTC10" && tag != "LTC11"))
+        || (tag != "LTC1" && tag != "LTC2" && tag != "LTC3" && tag != "LTC4" && tag != "LTC5" && tag != "LTC6" && tag != "LTC7" && tag != "LTC8" && tag != "LTC9" && tag != "LTC10" && tag != "LTC11" && tag != "LTC12"))
         throw std::runtime_error("Invalid preset header.");
 
     Camera view;
@@ -211,7 +212,8 @@ std::string Load(const fs::path& path, Camera& camera, Scene& scene)
         view.SetSpeed(Checked(speed, Camera::MinSpeed, Camera::MaxSpeed));
     }
 
-    const bool hasShape = tag=="LTC9" || tag=="LTC10" || tag=="LTC11";
+    const bool hasShadow = tag=="LTC11" || tag=="LTC12";
+    const bool hasShape = tag=="LTC9" || tag=="LTC10" || hasShadow;
     const bool hasGain = tag=="LTC8" || hasShape;
     const bool hasRefine = tag=="LTC7" || hasGain;
     const bool hasFresnel = tag=="LTC6" || hasRefine;
@@ -281,7 +283,7 @@ std::string Load(const fs::path& path, Camera& camera, Scene& scene)
         Checked(l.innerRatio,AreaLight::MinInner,AreaLight::MaxInner);
         for (float angle : {l.yaw,l.pitch,l.roll}) Checked(angle,-180,180);
     }
-    if (tag=="LTC10" || tag=="LTC11") {
+    if (tag=="LTC10" || hasShadow) {
         std::string tone;
         if (!(file >> next.post.exposure >> tone >> next.post.dithering))
             throw std::runtime_error("Invalid display settings.");
@@ -290,10 +292,16 @@ std::string Load(const fs::path& path, Camera& camera, Scene& scene)
     }
     // Older files have no shadow settings. Keep the current ones.
     next.shadow = scene.shadow;
-    if (tag=="LTC11") {
+    next.light.shadowPoints = scene.light.shadowPoints;
+    if (hasShadow) {
         if (!(file >> next.shadow.enabled >> next.shadow.bias))
             throw std::runtime_error("Invalid shadow settings.");
         Checked(next.shadow.bias, 0, ShadowSettings::MaxBias);
+    }
+    if (tag=="LTC12") {
+        int& points = next.light.shadowPoints;
+        if (!(file >> points) || points < 1 || points > AreaLight::MaxShadowPoints)
+            throw std::runtime_error("Invalid shadow points.");
     }
     if (!(file >> std::ws).eof()) throw std::runtime_error("Invalid preset data.");
     // Snapshots never contain the model.
@@ -553,7 +561,11 @@ std::string CommandParser::Execute(const std::string& line, Camera& camera, Scen
             else if (name == "post.tone") scene.post.tone = ParseTone(args[0]);
             else if (name == "post.exposure")
                 scene.post.exposure = Number(args[0],PostSettings::MinEV,PostSettings::MaxEV);
-            else if (name == "light.sweep") light.SetSweeping(Flag(args[0]));
+            else if (name == "light.points") {
+                const float points = Number(args[0], 1, AreaLight::MaxShadowPoints);
+                if (points != std::floor(points)) throw std::invalid_argument("Expected a whole number.");
+                light.shadowPoints = int(points);
+            } else if (name == "light.sweep") light.SetSweeping(Flag(args[0]));
             else if (name == "light.phase") light.Seek(Number(args[0], 0, 1));
             else if (name == "light.color") light.color = rgb();
             else if (name == "camera.rotation") camera.SetOrbit(yaw(), pitch(1), camera.Radius());
@@ -587,6 +599,7 @@ std::string CommandParser::Execute(const std::string& line, Camera& camera, Scen
         light.Sweeping() ? "on" : "off", light.Phase(), light.Center().x);
     lightInfo += std::format(" shape={} yaw={} pitch={} roll={}",AreaLight::Keys[int(light.shape)],
                              light.yaw,light.pitch,light.roll);
+    lightInfo += std::format(" points={}",light.shadowPoints);
     if (light.Radial()) lightInfo+=std::format(" radius={}",light.Radius());
     if (light.shape==AreaLight::Shape::Star) lightInfo+=std::format(" inner={}",light.Radius()*light.innerRatio);
     if (light.shape==AreaLight::Shape::Polygon) lightInfo+=std::format(" sides={}",light.sides);

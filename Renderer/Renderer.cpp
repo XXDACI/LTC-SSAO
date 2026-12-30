@@ -1,18 +1,14 @@
 #include "Renderer.h"
 #include "Model/Model.h"
+#include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <stdexcept>
-
-namespace {
-struct LightView {
-    cy::Matrix4f matrix;
-    float texel; // World size of one texel at distance one.
-};
 
 // Aim a camera at the occluder from any point on the light. Only the model
 // casts shadows, so a tight frustum spends every texel on it.
-LightView ViewFrom(const cy::Vec3f& eye, const cy::Vec3f& facing,
-                   const cy::Vec3f& center, float radius, int size)
+Renderer::LightView Renderer::ViewFrom(const cy::Vec3f& eye, const cy::Vec3f& facing,
+                                       const cy::Vec3f& center, float radius, int size)
 {
     auto forward = center - eye;
     const float distance = forward.Length();
@@ -28,8 +24,7 @@ LightView ViewFrom(const cy::Vec3f& eye, const cy::Vec3f& facing,
     const float nearPlane = (std::max)(distance-radius, 1e-4f*farPlane);
     const cy::Vec3f up = std::abs(forward.y) > .99f ? cy::Vec3f(0,0,1) : cy::Vec3f(0,1,0);
     return {cy::Matrix4f::PerspectiveTan(slope,1.f,nearPlane,farPlane) *
-            cy::Matrix4f::View(eye,eye+forward,up), 2.f*slope/size};
-}
+            cy::Matrix4f::View(eye,eye+forward,up), eye, 2.f*slope/size};
 }
 
 bool Renderer::Initialize()
@@ -41,12 +36,8 @@ bool Renderer::Initialize()
         !ltcAmplitude_.LoadLtcDDS("Assets/LTC/ltc_fresnel.dds", Texture::LtcTable::Amplitude))
         return false;
 
-    // Hardware depth comparison. Linear filtering blends four comparisons.
-    if (!depth_.BuildFiles("Shaders/Shadow/depth.vert", "Shaders/Shadow/depth.frag") ||
-        !shadowMap_.Initialize(true, ShadowSize, ShadowSize, GL_DEPTH_COMPONENT32F))
+    if (!depth_.BuildFiles("Shaders/Shadow/depth.vert", "Shaders/Shadow/depth.frag"))
         return false;
-    shadowMap_.BindTexture(9);
-    shadowMap_.SetTextureFilteringMode(GL_LINEAR, GL_LINEAR);
 
     if (!post_.BuildFiles("Shaders/Post/display.vert", "Shaders/Post/display.frag"))
         return false;
@@ -64,7 +55,7 @@ bool Renderer::Initialize()
     program_["ltc_mat"] = 0;
     program_["ltc_mag"] = 1;
     program_["ltc_schlick"] = 8;
-    program_["shadowMap"] = 9;
+    program_["shadowMaps"] = 9;
     program_["twoSided"] = 0;
     const char* samplers[]={"baseTex","normalTex","roughTex","metalTex","aoTex","heightTex"};
     for (int i=0; i<Material::Count; ++i) program_[samplers[i]] = 2+i;
@@ -135,33 +126,58 @@ void Renderer::BindFloor(const Material& m)
     program_["heightScale"] = m.pom ? m.heightScale : 0.f;
 }
 
-bool Renderer::DrawShadowMap(const Scene& scene)
+int Renderer::DrawShadowMaps(const Scene& scene)
 {
-    if (!scene.shadow.enabled || !scene.model) return false;
+    if (!scene.shadow.enabled || !scene.model) return 0;
     const auto pose = scene.ModelPose();
     const auto corners = scene.light.GetCorners();
-    const auto eye = scene.light.Center();
+    const auto middle = scene.light.Center();
     const float radius = scene.model->Radius()*scene.modelScale;
-    if (!std::isfinite((pose.center-eye).Length()+radius)) return false;
+    if (!std::isfinite((pose.center-middle).Length()+radius)) return 0;
     // The outline is clockwise from the emitting side.
-    const auto facing = (corners[1]-eye).Cross(corners[0]-eye);
-    const auto view = ViewFrom(eye,facing,pose.center,radius,ShadowSize);
+    const auto facing = (corners[1]-middle).Cross(corners[0]-middle);
+    const int count = std::clamp(scene.light.shadowPoints,1,AreaLight::MaxShadowPoints);
+    const int size = ShadowSettings::MapSize(count);
+    std::vector<LightView> views;
+    for (const auto& eye : scene.light.SurfacePoints(count))
+        views.push_back(ViewFrom(eye,facing,pose.center,radius,size));
 
-    shadowMap_.Bind();
-    glEnable(GL_DEPTH_TEST);
-    glClear(GL_DEPTH_BUFFER_BIT);
-    depth_.Bind();
-    depth_["lightMatrix"] = view.matrix;
-    depth_["modelPosition"] = pose.translation;
-    depth_["modelRotation"] = pose.rotation;
-    depth_["modelScale"] = scene.modelScale;
-    scene.model->Draw();
-    shadowMap_.Unbind();
+    // Moving only the camera leaves every depth map valid.
+    static_assert(sizeof(LightView) == 20*sizeof(float));
+    const bool current = drawn_.model.lock() == scene.model && drawn_.scale == scene.modelScale &&
+        drawn_.pose.translation == pose.translation && drawn_.pose.rotation == pose.rotation &&
+        drawn_.views.size() == views.size() &&
+        !std::memcmp(drawn_.views.data(),views.data(),views.size()*sizeof(LightView));
+    if (!current) {
+        drawn_ = {};
+        if (!shadowMaps_.Resize(size,count))
+            throw std::runtime_error("Cannot allocate the shadow maps.");
+        glEnable(GL_DEPTH_TEST);
+        depth_.Bind();
+        depth_["modelPosition"] = pose.translation;
+        depth_["modelRotation"] = pose.rotation;
+        depth_["modelScale"] = scene.modelScale;
+        for (int i=0; i<count; ++i) {
+            shadowMaps_.Begin(i);
+            depth_["lightMatrix"] = views[i].matrix;
+            scene.model->Draw();
+        }
+        // The uniform block always has its full size.
+        auto block = views;
+        block.resize(AreaLight::MaxShadowPoints);
+        shadowMaps_.Upload(block.data(),block.size()*sizeof(LightView));
+        drawn_ = {scene.model,pose,scene.modelScale,std::move(views)};
+    }
 
     program_.Bind();
-    program_["lightMatrix"] = view.matrix;
-    program_["shadowOffset"] = scene.shadow.bias*view.texel;
-    return true;
+    program_["shadowBias"] = scene.shadow.bias;
+    program_["pointSpacing"] = std::sqrt(scene.light.Area()/count);
+    float reach = 0;
+    for (const auto& view : drawn_.views) reach = (std::max)(reach,(view.eye-middle).Length());
+    program_["lightSphere"] = cy::Vec4f(middle,reach);
+    // Wider than the depth maps, which already leave a margin of two percent.
+    program_["modelSphere"] = cy::Vec4f(pose.center,1.05f*radius);
+    return count;
 }
 
 void Renderer::Render(const Scene& scene, const Camera& camera, int width, int height, Pick* pick)
@@ -180,7 +196,9 @@ void Renderer::Render(const Scene& scene, const Camera& camera, int width, int h
         restore();
         throw std::runtime_error("Cannot allocate the HDR scene buffer.");
     }
-    const bool shadows = DrawShadowMap(scene);
+    int shadowPoints;
+    try { shadowPoints = DrawShadowMaps(scene); }
+    catch (...) { restore(); throw; }
     hdr_.Bind();
     glViewport(0, 0, width, height);
     glClearColor(0, 0, 0, 1);
@@ -192,8 +210,8 @@ void Renderer::Render(const Scene& scene, const Camera& camera, int width, int h
     ltcMatrix_.Bind(0);
     ltcAmplitude_.Bind(1);
     ltcSchlick_.Bind(8);
-    shadowMap_.BindTexture(9);
-    program_["useShadow"] = int(shadows);
+    if (shadowPoints) shadowMaps_.BindTexture(9);
+    program_["shadowPoints"] = shadowPoints;
     program_["mvp"] = frame.viewProjection;
     program_["cameraPos"] = frame.position;
     program_["lightIntensity"] = scene.light.Intensity();
