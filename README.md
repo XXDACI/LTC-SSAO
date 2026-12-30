@@ -58,7 +58,19 @@ render.path deferred
 
 没有东西被挡住时没得省，还多了写表和读表，所以空地板慢 0.06 ms。
 
-**验证**。CheckDeferred 用 13 个场景逐像素比较两种画法，每个场景再点选 576 个位置。12 个场景最多差 2 级（满分 255）。1 个影子点的硬影子有 2 个像素在亮和暗之间翻转，因为位置是从深度算回来的，有极小误差。改大小后的第一帧和第二帧相同。旧画法与改动前逐字节相同。x64 与 Win32 的 Debug、Release 均通过。
+**验证**。CheckDeferred 用 14 个场景逐像素比较两种画法，每个场景再点选 576 个位置。13 个场景最多差 2 级（满分 255）。1 个影子点的硬影子有 2 个像素在亮和暗之间翻转，因为位置是从深度算回来的，有极小误差。改大小后的第一帧和第二帧相同。旧画法与改动前逐字节相同。x64 与 Win32 的 Debug、Release 均通过。
+
+### 模型的环境光
+
+![同一个画面，Ambient 0、0.02 和 0.05](Docs/Phase12/ambient.jpg)
+
+以前只有地板有环境光，模型背着灯的一面全黑。现在两者共用 **4. Floor Material → Ambient**，默认 0.02。SSAO 只会减弱环境光，所以先补上它。
+
+拖到 0，画面和以前完全一样。Legacy 地板自己不受影响，但这条滑条仍管模型。README 里更早拍的图都是 Ambient 0。
+
+```text
+material.ambient 0.02
+```
 
 ## Phase 19  模型的影子
 
@@ -80,7 +92,7 @@ render.path deferred
 - **Bias** 把被检查的点从表面抬起来一点，单位是深度图的格子，范围 0 到 10，默认 2。调到 0 会看见模型身上出现条纹，调得太大影子会跟物体脱开。
 - **Reset shadows** 只还原这一组。
 
-移动、旋转灯或模型，影子每帧跟着更新。影子落在地板和模型自己身上。Ambient 补光不受影子影响，默认 Ambient 为 0，影子里是全黑。
+移动、旋转灯或模型，影子每帧跟着更新。影子落在地板和模型自己身上。Ambient 补光不受影子影响，默认 0.02，所以影子里还看得见一点。调到 0，影子里是全黑。
 
 以下三张是 1 个点时拍的。[关和开](Docs/Phase19/shadow.png) · [模型自己身上的影子与 Bias 0 的条纹](Docs/Phase19/self.png) · [移动灯](Docs/Phase19/move.png) · [Shadows & AO 面板](Docs/Phase19/panel.png)
 
@@ -302,7 +314,7 @@ material.info
 
 在场景预设中保存需要保留的参数。点 **Scene → Floor demo**，切换到石砖特写，相机与灯光组自动收起。演示会改变机位、灯光和地板。**Reset all** 恢复默认纯色与 Fly 相机。只换材质可在 **4. Floor Material → Surface** 选 Plain、Paving stone、Wood deck、Floor tiles、Concrete、金属、塑料或 Legacy。切换 Surface 会重置材质参数。数值是可调整的演示起点。
 
-| 石砖 · 默认无补光 | 木板 · 默认无补光 |
+| 石砖 · Ambient 0 | 木板 · Ambient 0 |
 | --- | --- |
 | ![石砖](Docs/Phase5/stoneDark.png) | ![木板](Docs/Phase5/woodDark.png) |
 
@@ -313,7 +325,7 @@ material.info
 - **Normal** 用贴图改变局部光照方向。Strength 调强度。贴图默认按 OpenGL 法线解释，DirectX 贴图可勾 Flip Y。两个 Normal 复选框控制同一个贴图。
 - **POM** 使用高度图的红通道，白高黑低。Depth 调节视差。关闭、Depth 为零、缺少或停用 Height 时保留原 UV。低角度按住右键用 A/D 移动更容易看到深度。只影响表面的采样，不改变几何、轮廓、深度缓冲或碰撞。
 - **Texture maps** 每行都能 Load、Replace、Clear 和独立启停。悬停可查看来源。支持 PNG、JPEG、BMP、TIFF，最大 4096² 像素总量，单边最多 8192。导入前先切到 Plain 可从空白开始。仅 Base color 按 sRGB 解码。其余按线性数据读取，标量图各自取 R，不自动拆分 ORM。Tiling 为 1 时每四个场景单位重复一次。
-- **Base color** 为底色乘数。Roughness 无图时直接使用，带图时 0.5 保持原值，其余值作偏移。Metallic 图存在并启用时取代滑条。F0 为非金属垂直入射反射率。AO 只调制 Ambient 漫反射补光，所有内置材质和 Floor demo 默认 Ambient 为 0，灯后地板保持黑色。需要补光时调高 Ambient。旧存档保留原补光值，输入 `material.ambient 0` 即可关闭。默认使用 Phase 6 Fresnel，可关闭重现常量 F0。
+- **Base color** 为底色乘数。Roughness 无图时直接使用，带图时 0.5 保持原值，其余值作偏移。Metallic 图存在并启用时取代滑条。F0 为非金属垂直入射反射率。AO 只调制 Ambient 漫反射补光，地板和模型共用这一份补光，Legacy 地板除外。所有内置材质和 Floor demo 默认 Ambient 为 0.02，灯后的地板微微可见。旧存档保留原补光值，LTC1 至 LTC4 没有这一项，按 0 读取。要灯后全黑，把 Ambient 调到 0。默认使用 Phase 6 Fresnel，可关闭重现常量 F0。
 - **Presets** 保存 LTC12。LTC1 至 LTC7 读取时底色增益沿用 1。内置贴图相对程序工作目录，自定义贴图记录绝对路径。移动外部文件后加载会报告缺图并使用回退值。替换失败保留原图。LTC1 至 LTC4 兼容旧着色模式，切换到 Legacy 可复现实验。
 
 在 Debug Log 中逐条输入。路径可包含空格。
@@ -326,7 +338,7 @@ material.base 1 1 1
 material.metallic 0
 material.roughness 0.5
 material.f0 0.04
-material.ambient 0
+material.ambient 0.02
 material.map normal on
 material.strength 1.25
 material.flipy off

@@ -168,7 +168,7 @@ vec3 Shade(Surface s, vec3 P, vec3 V)
     vec3 diffuse = pbr ? (1.0 - s.metallic) * s.base : ToLinear(diffuseColor);
     // F0 is the normal-incidence color, not the integrated specular weight.
     vec3 f0 = pbr ? mix(vec3(s.f0), s.base, s.metallic) : ToLinear(specularColor);
-    float indirect = s.model || !usePbr ? 0.0 : ambient * s.ao;
+    float indirect = s.model || usePbr ? ambient * s.ao : 0.0;
 
     float ndv = clamp(dot(s.normal, V), 0.0, 1.0);
     float theta = acos(ndv);

@@ -220,6 +220,7 @@ void CheckCommands()
         << "LTC2\n4 2 3 0.2\n0 0 10\n0 2 5 7\n1 0 1 0 1 0 0\n1 0 1 0 1 0 0\n";
     Require(run("load v2").starts_with("[LOADED]") && camera.Speed() == 7 &&
             camera.Fov() == 40 && camera.Position() == cy::Vec3f(0,2,5), "v2 preset");
+    Require(scene.floor.ambient == 0, "old presets have no ambient light");
     std::ofstream("framecheck-presets/ltc-v3.txt")
         << "LTC3\n4 2 3 0.2\n0 0 10\n0 2 5 7\n60 0.07 1 0 0\n0.5 1 1 0 1 0 1\n1 0 0.3 1 1 1 1\n";
     Require(run("load v3").starts_with("[LOADED]") && !scene.light.Sweeping() &&
@@ -340,6 +341,7 @@ void CheckSweepFrames()
     Require(renderer.Initialize(), "sweep renderer");
     Camera camera;
     Scene scene;
+    scene.floor.ambient = 0; // These checks isolate the area light.
     auto shot = [&](const char* name) {
         renderer.Render(scene, camera, 960, 540);
         auto pixels = ReadFrame();
@@ -597,9 +599,22 @@ void CheckModel()
     run("model.view");
     Require(first==shot(),"model refocus");
     run("light.intensity 0");
+    Require(scene.floor.ambient==.02f,"default ambient");
+    run("material.ambient 0");
     const auto dark=shot();
     for(size_t k=0;k<dark.size();k+=4)
         Require(!(dark[k]||dark[k+1]||dark[k+2]),"model survives lights off");
+    // The model shares the floor ambient, also over the legacy floor, which has none.
+    run("material.ambient 0.02");
+    const auto filled=shot("model-ambient.rgba");
+    Require(filled[i+1]>20 && filled[i+1]>filled[i],"model ambient light");
+    scene.floor.legacy=true;
+    const auto legacy=shot();
+    Require(std::abs(int(legacy[i+1])-int(filled[i+1]))<=1 && !legacy[4*(20*960+20)+1],"model ambient over legacy floor");
+    scene.floor.legacy=false;
+    run("material.ambient 0");
+    Require(shot()==dark,"ambient back to zero");
+    run("material.reset");
     run("light.intensity 6");
     old=scene.model;
     run("model.clear");
@@ -720,6 +735,7 @@ void CheckShadows()
         return result;
     };
     Require(scene.light.shadowPoints==32,"default shadow points");
+    run("material.ambient 0"); // These checks isolate the area light.
     int points=1;
     auto shot=[&](const char* file=nullptr) {
         scene.light.shadowPoints=points;
@@ -828,6 +844,7 @@ void CheckShadows()
     // Self shadowing and curved outlines against brute-force rays.
     auto compare=[&](const char* path, const std::string& scale, float phase, float bias) {
         scene={};
+        scene.floor.ambient=0;
         run(std::string("model.load ")+path);
         run("model.scale "+scale);
         run("model.rotation 0 35 0");
@@ -886,6 +903,7 @@ void CheckShadows()
     // light. A dense grid of rays gives it without depth maps or SurfacePoints.
     auto soft=[&](const char* path, AreaLight::Shape shape, float width, float height, float phase, float limit) {
         scene={};
+        scene.floor.ambient=0;
         run(std::string("model.load ")+path);
         run("model.rotation 0 35 0");
         run("material.diffuse 1 1 1");
@@ -984,6 +1002,7 @@ void CheckShadows()
     // A large light close to the vase. The shadows of the points must blend: no
     // step between neighbouring floor pixels, unlike the edge of a single point.
     scene={};
+    scene.floor.ambient=0;
     run("model.load Assets/Models/Flute.obj");
     run("model.position 0 0 0");
     run("post.dither off");
@@ -1047,6 +1066,7 @@ void CheckShadows()
 
     // Reused depth maps must follow every change and survive a camera move.
     scene={};
+    scene.floor.ambient=0;
     run(std::string("model.load ")+teapot);
     points=32;
     const auto first=shot();
@@ -1067,6 +1087,7 @@ void CheckShadows()
 
     // Pictures for the documentation.
     scene={};
+    scene.floor.ambient=0;
     run(std::string("model.load ")+teapot);
     camera=Camera{};
     camera.SetFov(50);
@@ -1152,6 +1173,7 @@ void CheckPostProcessing()
             "preset preserves display");
     scene = {};
     camera = {};
+    scene.floor.ambient = 0; // Keep black areas and the original gradient.
     scene.post.dithering = false;
 
     // Reference includes the same tone curve and gamma, but no 8-bit conversion.
@@ -1373,7 +1395,7 @@ void CheckFloors()
     run("reset");
     Require(floor.fresnel && floor.refine,"Fresnel default");
     run("material.preset wood");
-    Require(floor.ambient==0 && floor.metallic==0 && floor.albedoGain>1, "wood material defaults");
+    Require(floor.ambient==.02f && floor.metallic==0 && floor.albedoGain>1, "wood material defaults");
     run("light.intensity 10");
     run("camera.rotation 0 5");
     run("camera.position 0 2 20");
@@ -1472,7 +1494,8 @@ void CheckFloors()
     run("camera.position 0 4 10");
     for (auto key : {"stone","wood","tile","concrete"}) {
         run(std::string("material.preset ")+key);
-        Require(floor.ambient==0,"floor preset added ambient light");
+        Require(floor.ambient==.02f,"floor preset default ambient");
+        run("material.ambient 0");
         const auto dark = shot((std::string(key)+"Dark").c_str());
         run("material.ambient 0.055");
         const auto fill = shot((std::string(key)+"Fill").c_str());
@@ -1492,7 +1515,8 @@ void CheckFloors()
         run("light.reset");
     }
     run("material.demo");
-    Require(floor.ambient==0,"floor demo added ambient light");
+    Require(floor.ambient==.02f,"floor demo default ambient");
+    run("material.ambient 0");
     const auto full = shot("stone");
     Require(floor.pom && !floor.legacy && full==shot(),"stable floor");
     run("material.pom off");
@@ -1637,7 +1661,7 @@ void CheckFloors()
     const auto metalMap=floor.maps[Material::Metal];
     run("material.reset");
     Require(floor.preset=="custom" && floor.maps[Material::Metal].image==metalMap.image &&
-            floor.maps[Material::Metal].path==metalMap.path && floor.ambient==0 && floor.f0==.04f,
+            floor.maps[Material::Metal].path==metalMap.path && floor.ambient==.02f && floor.f0==.04f,
             "custom reset must retain imported textures");
     run("material.clear all");
     Require(!floor.maps[Material::Normal].image,"clear all maps");
@@ -2519,6 +2543,7 @@ void CheckDeferred()
     start(); run("material.fresnel off"); compare("no Fresnel");
     start(); run("model.load Assets/Models/utah_teapot.obj"); run("model.view"); compare("teapot");
     start(); run("model.demo"); compare("vase");
+    run("material.ambient 0.05"); compare("vase with ambient"); run("material.reset");
     camera.SetOrbit(-60,35,3); camera.SetTarget(scene.ModelPose().center); compare("vase close");
     camera.SetOrbit(-60,20,30); camera.SetTarget(scene.ModelPose().center); compare("vase far");
     run("light.shape star"); run("light.points 1"); compare("star, hard shadow");

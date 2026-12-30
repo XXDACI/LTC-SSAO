@@ -50,7 +50,7 @@ public:
     cy::Vec3f diffuse{1,1,1}, specular{1,1,1};
     std::string preset = "plain";
     cy::Vec3f base{1,1,1};
-    float metallic = 0, f0 = 0.04f, ambient = 0;
+    float metallic = 0, f0 = 0.04f, ambient = 0.02f;
     float albedoGain = 1; // Linear base map only. One preserves the source texture.
     float normalStrength = 1, heightScale = 0.04f;
     cy::Vec2f tiling{1,1}, offset{0,0};

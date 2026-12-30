@@ -262,6 +262,7 @@ std::string Load(const fs::path& path, Camera& camera, Scene& scene)
     readColor(next.floor.specular, !snapshot);
     next.floor.legacy = true;
     next.floor.preset = "legacy";
+    next.floor.ambient = 0; // LTC1-4 files are older than the ambient setting.
     const std::string warnings = (tag=="LTC5" || hasFresnel) ? ReadFloor(file,next.floor) : "";
     if (tag=="LTC5") next.floor.fresnel = false;
     if (hasFresnel && !(file >> next.floor.fresnel))

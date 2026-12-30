@@ -286,6 +286,13 @@ void MapControls(Material& floor, std::string& status)
     }
 }
 
+void AmbientControl(Material& floor)
+{
+    ImGui::SliderFloat("Ambient",&floor.ambient,0,1,"%.3f",ImGuiSliderFlags_AlwaysClamp);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Diffuse ambient fill for the floor and the model. AO affects only this term.\nThe legacy floor takes none.");
+}
+
 std::string MaterialControls(Material& floor, PanelOrder& order)
 {
     std::string status;
@@ -308,6 +315,7 @@ std::string MaterialControls(Material& floor, PanelOrder& order)
     if (floor.legacy) {
         ImGui::ColorEdit3("Diffuse",&floor.diffuse.x,ImGuiColorEditFlags_NoOptions);
         ImGui::ColorEdit3("Specular",&floor.specular.x,ImGuiColorEditFlags_NoOptions);
+        AmbientControl(floor);
         if (ImGui::Button("Switch to PBR")) { floor.legacy=false; floor.preset="custom"; }
     } else {
         ImGui::ColorEdit3("Base color",&floor.base.x,ImGuiColorEditFlags_NoOptions);
@@ -329,8 +337,7 @@ std::string MaterialControls(Material& floor, PanelOrder& order)
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("Separate Fresnel lobe for finite lights + normal-map specular filtering.");
         ImGui::EndDisabled();
-        ImGui::SliderFloat("Ambient",&floor.ambient,0,1,"%.3f",ImGuiSliderFlags_AlwaysClamp);
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Diffuse ambient fill. AO affects only this term.");
+        AmbientControl(floor);
         for (int i=0; i<int(order[PanelOrder::Floor].size()); ++i) {
             const auto name = order[PanelOrder::Floor][i];
             ImGui::SeparatorText(name.c_str());
