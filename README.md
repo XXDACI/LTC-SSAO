@@ -9,7 +9,7 @@ A real-time OpenGL renderer that grew out of a CS5610 final project. It focuses 
 
 ![An orange light and a blue light, on their own and together](Docs/Phase15/lights.jpg)
 
-Model import, object placement, the camera and the panels are shared by both parts. See [Editor and scene](#editor-and-scene). Planned work is in the [roadmap](ROADMAP.md) (in Chinese).
+Model import, object placement, the camera and the panels are shared by both parts. See [Editor and scene](#editor-and-scene).
 
 ## Download and run
 
