@@ -39,7 +39,7 @@ private:
     Mesh fullScreen_;
     cy::GLSLProgram program_; // Forward, and the emitter in both paths.
     cy::GLSLProgram surfaces_, lighting_; // The two deferred passes.
-    cy::GLSLProgram ssao_; // Between them, only to look at for now.
+    cy::GLSLProgram ssao_, blur_; // Between them, only to look at for now.
     Texture ltcMatrix_;
     Texture ltcAmplitude_;
     Texture ltcSchlick_;

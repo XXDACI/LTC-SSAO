@@ -2613,6 +2613,16 @@ void CheckOcclusion()
     for (size_t i=0; i<gray.size(); i+=4)
         Require(gray[i] == gray[i+1] && gray[i] == gray[i+2] && gray[i+3] == 255, "the view is gray");
     Require(gray != picture && !isWhite(gray), "the view shows occlusion");
+    // The blur removes the 4 x 4 dots. They make each pixel differ from the mean of its neighbors.
+    double grain = 0;
+    int pixels = 0;
+    for (size_t i=4; i+4<gray.size(); i+=4) {
+        if (gray[i-4] == 255 || gray[i] == 255 || gray[i+4] == 255) continue;
+        grain += std::abs(gray[i]-(gray[i-4]+gray[i+4])*.5);
+        ++pixels;
+    }
+    std::cout << "Occlusion grain: " << grain/pixels << std::endl;
+    Require(pixels > 1000 && grain/pixels < 1.5, "dots in the occlusion");
     Renderer::Pick pick{480,270};
     renderer.Render(scene,camera,960,540,&pick);
     Require(pick.model, "picking in the occlusion view");
@@ -2666,6 +2676,23 @@ void CheckOcclusion()
     run("model.position 0 3 0");
     camera.SetOrbit(0,40,9);
     Require(ring(frame(),0,2) == 255, "a floating model darkened the floor");
+    // So every gray pixel is the model. The blur must not carry its gray over the edge.
+    camera.SetOrbit(30,35,3);
+    camera.SetPosition(scene.ModelPose().center+cy::Vec3f(1.2f,1.7f,2.1f));
+    const auto floating = frame();
+    std::vector<int> rim;
+    for (int y=1; y<539; ++y) for (int x=1; x<959; ++x) {
+        const int i = y*960+x;
+        auto white = [&](int offset) { return floating[4*(i+offset)] == 255; };
+        if (!white(0) && (white(-1) || white(1) || white(-960) || white(960))) rim.push_back(i);
+    }
+    Require(rim.size() > 200, "gray pixels on the rim of the model");
+    const size_t step = rim.size()/200;
+    for (size_t k=0; k<rim.size(); k+=step) {
+        Renderer::Pick edge{rim[k]%960,539-rim[k]/960};
+        renderer.Render(scene,camera,960,540,&edge);
+        Require(edge.model, "the blur crossed an edge");
+    }
     std::cout << "Occlusion checks passed." << std::endl;
 }
 } // namespace

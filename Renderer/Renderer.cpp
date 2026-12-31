@@ -35,7 +35,8 @@ bool Renderer::Initialize()
     if (!program_.BuildFilesEx("Shaders/LTC/area.vert", "Shaders/LTC/area.frag") ||
         !surfaces_.BuildFilesEx("Shaders/LTC/area.vert", "Shaders/LTC/gbuffer.frag") ||
         !lighting_.BuildFilesEx("Shaders/Post/display.vert", "Shaders/LTC/deferred.frag") ||
-        !ssao_.BuildFilesEx("Shaders/Post/display.vert", "Shaders/SSAO/ssao.frag"))
+        !ssao_.BuildFilesEx("Shaders/Post/display.vert", "Shaders/SSAO/ssao.frag") ||
+        !blur_.BuildFilesEx("Shaders/Post/display.vert", "Shaders/SSAO/blur.frag"))
         return false;
     if (!ltcMatrix_.LoadLtcDDS("Assets/LTC/ltc_mat.dds", Texture::LtcTable::Matrix) ||
         !ltcSchlick_.LoadLtcDDS("Assets/LTC/ltc_schlick.dds", Texture::LtcTable::Matrix) ||
@@ -67,10 +68,11 @@ bool Renderer::Initialize()
         (*program)["twoSided"] = 0;
     }
     const char* tables[] = {"gBase","gNormal","gMaterial","gDepth"};
-    for (auto* program : {&lighting_, &ssao_}) {
+    for (auto* program : {&lighting_, &ssao_, &blur_}) {
         program->Bind();
         for (int i=0; i<4; ++i) (*program)[tables[i]] = GBufferUnit+i;
     }
+    blur_["occlusion"] = 0;
     const char* samplers[]={"baseTex","normalTex","roughTex","metalTex","aoTex","heightTex"};
     for (auto* program : {&program_, &surfaces_}) {
         program->Bind();
@@ -289,10 +291,13 @@ void Renderer::Render(const Scene& scene, const Camera& camera, int width, int h
 
         glDisable(GL_DEPTH_TEST);
         if (showOcclusion) { // Before the emitter joins the depth. It would darken the floor.
-            gbuffer_.BindOcclusion();
-            BindGBuffer(ssao_, frame);
-            ssao_["radius"] = .5f*scene.modelScale; // A quarter of the longest side of the model.
-            fullScreen_.Draw();
+            for (auto* program : {&ssao_, &blur_}) {
+                BindGBuffer(*program, frame);
+                (*program)["radius"] = .5f*scene.modelScale; // A quarter of the longest side of the model.
+                gbuffer_.BindOcclusion(program == &blur_);
+                fullScreen_.Draw();
+                glBindTexture(GL_TEXTURE_2D, gbuffer_.Occlusion(false)); // Unit 0, for the blur.
+            }
         }
 
         // Second pass: one triangle over the screen lights every pixel once.
@@ -335,7 +340,7 @@ void Renderer::Render(const Scene& scene, const Camera& camera, int width, int h
     post_["ditherOutput"] = int(scene.post.dithering);
     post_["gray"] = int(showOcclusion);
     glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, showOcclusion ? gbuffer_.Occlusion() : hdr_.Color());
+    glBindTexture(GL_TEXTURE_2D, showOcclusion ? gbuffer_.Occlusion(true) : hdr_.Color());
     fullScreen_.Draw();
     glBindTexture(GL_TEXTURE_2D, 0);
     glEnable(GL_DEPTH_TEST);
