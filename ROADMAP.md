@@ -19,7 +19,7 @@
 | 11.1 | [视口 Transform Gizmo](#phase-111) | 八项必做已完成，六项可选功能推迟 |
 | 12 | [G-Buffer 与延迟渲染](#phase-12) | 已完成 |
 | 13 | [SSAO](#phase-13) | 已完成 |
-| 14 | [SSAO 与 LTC 集成](#phase-14)，模型加载后自动参与 SSAO | 进行中，已乘进环境光，剩滑条 |
+| 14 | [SSAO 与 LTC 集成](#phase-14)，模型加载后自动参与 SSAO | 已完成 |
 | 15 | 调试可视化 | 待开发 |
 | 16 | Monte Carlo 参考渲染 | 待开发 |
 | 17 | GPU 性能分析 | 待开发 |
@@ -108,7 +108,7 @@
 ## Phase 14
 
 - [x] 第一步，SSAO 乘进环境光，灯直接照的光不动。模型加载后自动生效。[操作指南](README.md#phase-14--ssao-乘进环境光) · [前后对比](Docs/Phase14/ssao.jpg)
-- [ ] 第二步，开关、半径和强弱的滑条，Debug Log 命令，预设，测速
+- [x] 第二步，开关、Radius 和 Strength 滑条，ssao 命令和 LTC13 预设。用不上时自动跳过，茶壶和花瓶多花 0.7 到 1.1 ms。[滑条效果](Docs/Phase14/sliders.jpg) · [面板](Docs/Phase14/panel.png)
 
 ## Phase 19
 

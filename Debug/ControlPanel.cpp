@@ -199,11 +199,8 @@ void LightControls(AreaLight& light, bool shadows)
     if (ImGui::Button("Reset light")) light = {};
 }
 
-// Both groups decide where the scene gets darker. SSAO joins below the shadows later.
 void ShadowControls(ShadowSettings& shadow)
 {
-    ImGui::PushID("Shadows");
-    ImGui::SeparatorText("Shadows");
     ImGui::Checkbox("Enable shadows", &shadow.enabled);
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Depth maps from the light. Shadow points in Area Light sets how many.");
@@ -213,6 +210,39 @@ void ShadowControls(ShadowSettings& shadow)
         ImGui::SetTooltip("In shadow map texels. Too low: stripes on the model.\nToo high: thin shadows disappear.");
     ImGui::EndDisabled();
     if (ImGui::Button("Reset shadows")) shadow = {};
+}
+
+void OcclusionControls(OcclusionSettings& ssao, bool deferred)
+{
+    if (!deferred) ImGui::TextDisabled("Needs View > Deferred rendering");
+    ImGui::BeginDisabled(!deferred);
+    ImGui::Checkbox("Enable SSAO", &ssao.enabled);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Dims the ambient light in narrow places.\nView > Show SSAO only shows where.");
+    ImGui::BeginDisabled(!ssao.enabled);
+    Slider("Radius", ssao.radius, OcclusionSettings::MinRadius, OcclusionSettings::MaxRadius);
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("How far to look for things in the way. Follows the model scale.\n0.5 is a quarter of the longest side of the model.");
+    Slider("Strength", ssao.strength, 0, OcclusionSettings::MaxStrength);
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("0: no effect. 1: as counted. More: darker, but open places stay as they are.\nRaise Ambient in Floor Material to see more of it.");
+    ImGui::EndDisabled();
+    ImGui::EndDisabled();
+    if (ImGui::Button("Reset SSAO")) ssao = {};
+}
+
+// Both groups decide where the scene gets darker.
+void DarkControls(Scene& scene, PanelOrder& order)
+{
+    ImGui::PushID("Shadows");
+    for (int i=0; i<int(order[PanelOrder::Shadows].size()); ++i) {
+        const auto name = order[PanelOrder::Shadows][i];
+        ImGui::SeparatorText(name.c_str());
+        order.Title(PanelOrder::Shadows, i);
+        if (name == "Shadows") ShadowControls(scene.shadow);
+        else OcclusionControls(scene.ssao, scene.deferred);
+    }
+    order.End(PanelOrder::Shadows);
     ImGui::PopID();
 }
 
@@ -513,7 +543,7 @@ void ControlPanel::Layout(Scene& scene, Camera& camera)
             if (ImGui::MenuItem("Reset layout", "F2")) ResetLayout();
             if (ImGui::MenuItem("Reset panel order")) order_.Reset();
             ImGui::MenuItem("Deferred rendering", nullptr, &scene.deferred);
-            ImGui::MenuItem("Show SSAO only", nullptr, &scene.showOcclusion, scene.deferred);
+            ImGui::MenuItem("Show SSAO only", nullptr, &scene.showOcclusion, scene.deferred && scene.ssao.enabled);
             ImGui::MenuItem("Dithering", nullptr, &scene.post.dithering);
             ImGui::EndMenu();
         }
@@ -668,7 +698,7 @@ void ControlPanel::Section(const std::string& name, int slot, Scene& scene, Came
     if (!open) return;
     if (name == "Camera") CameraControls(camera, showTiming_);
     else if (name == "Area Light") LightControls(scene.light, scene.shadow.enabled);
-    else if (name == "Shadows & AO") ShadowControls(scene.shadow);
+    else if (name == "Shadows & AO") DarkControls(scene, order_);
     else if (name == "Floor Material") {
         const auto update = MaterialControls(scene.floor, order_);
         if (!update.empty()) Append(update);

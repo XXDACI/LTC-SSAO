@@ -277,7 +277,7 @@ void Renderer::Render(const Scene& scene, const Camera& camera, int width, int h
     catch (...) { restore(); throw; }
     const auto frame = camera.Frame(static_cast<float>(width) / height);
     UpdatePanel(scene.light);
-    const bool showOcclusion = scene.deferred && scene.showOcclusion;
+    const bool showOcclusion = scene.deferred && scene.ssao.enabled && scene.showOcclusion;
     glViewport(0, 0, width, height);
     glEnable(GL_DEPTH_TEST);
     if (scene.deferred) {
@@ -291,10 +291,13 @@ void Renderer::Render(const Scene& scene, const Camera& camera, int width, int h
 
         glDisable(GL_DEPTH_TEST);
         // SSAO, before the emitter joins the depth. It would darken the floor.
-        for (bool blurred : {false, true}) {
+        // Skipped when nothing would change: no ambient light, or only the flat floor.
+        const bool occlusion = scene.ssao.enabled && scene.model && scene.floor.ambient > 0;
+        if (occlusion || showOcclusion) for (bool blurred : {false, true}) {
             auto& program = blurred ? blur_ : ssao_;
             BindGBuffer(program, frame);
-            program["radius"] = .5f*scene.modelScale; // A quarter of the longest side of the model.
+            program["radius"] = scene.ssao.radius*scene.modelScale;
+            if (blurred) program["strength"] = scene.ssao.strength;
             gbuffer_.BindOcclusion(blurred);
             fullScreen_.Draw();
             glActiveTexture(GL_TEXTURE0+OcclusionUnit); // The blur reads the first one, the light the second.
@@ -306,6 +309,7 @@ void Renderer::Render(const Scene& scene, const Camera& camera, int width, int h
         gbuffer_.BindLight();
         BindLight(lighting_, scene, frame, shadowPoints);
         BindGBuffer(lighting_, frame);
+        lighting_["useOcclusion"] = int(occlusion);
         fullScreen_.Draw();
         glEnable(GL_DEPTH_TEST);
         hdr_.Bind(); // Same color and depth, so the emitter is hidden correctly.

@@ -34,6 +34,8 @@ constexpr Command commands[] = {
     {"post.tone", "[reinhard|aces|linear]", 1}, {"post.dither", "[on|off]", 1},
     {"render.path", "[forward|deferred]", 1}, {"render.view", "[final|ssao]", 1},
     {"shadow.info"}, {"shadow.reset"}, {"shadow.enabled", "[on|off]", 1}, {"shadow.bias", "[0..10]", 1},
+    {"ssao.info"}, {"ssao.reset"}, {"ssao.enabled", "[on|off]", 1},
+    {"ssao.radius", "[0.1..2]", 1}, {"ssao.strength", "[0..4]", 1},
     {"light.info"}, {"light.reset"}, {"light.demo"},
     {"light.shape","[rectangle|disk|ellipse|triangle|polygon|star]",1},
     {"light.radius","[0.1..5]",1}, {"light.inner","[star inner radius]",1},
@@ -167,7 +169,7 @@ void Save(const fs::path& path, const Camera& camera, const Scene& scene)
     fs::create_directories(path.parent_path());
     std::ofstream file(path);
     file << std::setprecision(std::numeric_limits<float>::max_digits10);
-    file << "LTC12\n" << scene.light.Width() << ' ' << scene.light.Height() << ' '
+    file << "LTC13\n" << scene.light.Width() << ' ' << scene.light.Height() << ' '
          << scene.light.Intensity() << ' ' << scene.floor.Roughness() << '\n'
          << camera.Yaw() << ' ' << camera.Pitch() << ' ' << camera.Radius() << '\n'
          << camera.Position().x << ' ' << camera.Position().y << ' ' << camera.Position().z
@@ -187,6 +189,7 @@ void Save(const fs::path& path, const Camera& camera, const Scene& scene)
     file << scene.post.exposure << ' ' << PostSettings::Keys[int(scene.post.tone)]
          << ' ' << scene.post.dithering << '\n';
     file << scene.shadow.enabled << ' ' << scene.shadow.bias << ' ' << scene.light.shadowPoints << '\n';
+    file << scene.ssao.enabled << ' ' << scene.ssao.radius << ' ' << scene.ssao.strength << '\n';
     file.close();
     if (!file) throw std::runtime_error("Could not write preset.");
 }
@@ -198,7 +201,7 @@ std::string Load(const fs::path& path, Camera& camera, Scene& scene)
     std::string tag;
     float w, h, intensity, roughness, yaw, pitch, radius;
     if (!(file >> tag >> w >> h >> intensity >> roughness >> yaw >> pitch >> radius)
-        || (tag != "LTC1" && tag != "LTC2" && tag != "LTC3" && tag != "LTC4" && tag != "LTC5" && tag != "LTC6" && tag != "LTC7" && tag != "LTC8" && tag != "LTC9" && tag != "LTC10" && tag != "LTC11" && tag != "LTC12"))
+        || (tag != "LTC1" && tag != "LTC2" && tag != "LTC3" && tag != "LTC4" && tag != "LTC5" && tag != "LTC6" && tag != "LTC7" && tag != "LTC8" && tag != "LTC9" && tag != "LTC10" && tag != "LTC11" && tag != "LTC12" && tag != "LTC13"))
         throw std::runtime_error("Invalid preset header.");
 
     Camera view;
@@ -213,7 +216,8 @@ std::string Load(const fs::path& path, Camera& camera, Scene& scene)
         view.SetSpeed(Checked(speed, Camera::MinSpeed, Camera::MaxSpeed));
     }
 
-    const bool hasShadow = tag=="LTC11" || tag=="LTC12";
+    const bool hasPoints = tag=="LTC12" || tag=="LTC13";
+    const bool hasShadow = tag=="LTC11" || hasPoints;
     const bool hasShape = tag=="LTC9" || tag=="LTC10" || hasShadow;
     const bool hasGain = tag=="LTC8" || hasShape;
     const bool hasRefine = tag=="LTC7" || hasGain;
@@ -300,10 +304,18 @@ std::string Load(const fs::path& path, Camera& camera, Scene& scene)
             throw std::runtime_error("Invalid shadow settings.");
         Checked(next.shadow.bias, 0, ShadowSettings::MaxBias);
     }
-    if (tag=="LTC12") {
+    if (hasPoints) {
         int& points = next.light.shadowPoints;
         if (!(file >> points) || points < 1 || points > AreaLight::MaxShadowPoints)
             throw std::runtime_error("Invalid shadow points.");
+    }
+    // The same for SSAO.
+    next.ssao = scene.ssao;
+    if (tag=="LTC13") {
+        if (!(file >> next.ssao.enabled >> next.ssao.radius >> next.ssao.strength))
+            throw std::runtime_error("Invalid SSAO settings.");
+        Checked(next.ssao.radius, OcclusionSettings::MinRadius, OcclusionSettings::MaxRadius);
+        Checked(next.ssao.strength, 0, OcclusionSettings::MaxStrength);
     }
     if (!(file >> std::ws).eof()) throw std::runtime_error("Invalid preset data.");
     // Snapshots never contain the model or the render path.
@@ -457,6 +469,7 @@ std::string CommandParser::Execute(const std::string& line, Camera& camera, Scen
         else if (name == "light.rotation.reset") light.ResetRotation();
         else if (name == "post.reset") scene.post = {};
         else if (name == "shadow.reset") scene.shadow = {};
+        else if (name == "ssao.reset") scene.ssao = {};
         else if (name == "material.reset") floor.ResetParameters();
         else if (name == "camera.reset") camera = {};
         else if (name=="material.list") {
@@ -561,6 +574,11 @@ std::string CommandParser::Execute(const std::string& line, Camera& camera, Scen
             else if (name == "shadow.enabled") scene.shadow.enabled = Flag(args[0]);
             else if (name == "shadow.bias")
                 scene.shadow.bias = Number(args[0], 0, ShadowSettings::MaxBias);
+            else if (name == "ssao.enabled") scene.ssao.enabled = Flag(args[0]);
+            else if (name == "ssao.radius")
+                scene.ssao.radius = Number(args[0], OcclusionSettings::MinRadius, OcclusionSettings::MaxRadius);
+            else if (name == "ssao.strength")
+                scene.ssao.strength = Number(args[0], 0, OcclusionSettings::MaxStrength);
             else if (name == "post.dither") scene.post.dithering = Flag(args[0]);
             else if (name == "render.path") {
                 if (args[0] != "forward" && args[0] != "deferred")
@@ -643,14 +661,19 @@ std::string CommandParser::Execute(const std::string& line, Camera& camera, Scen
         scene.post.exposure, PostSettings::Keys[int(scene.post.tone)], scene.post.dithering ? "on" : "off");
     const auto shadowInfo = std::format("[SHADOW] enabled={} bias={} texels",
         scene.shadow.enabled ? "on" : "off", scene.shadow.bias);
+    const auto ssaoInfo = std::format("[SSAO] enabled={} radius={} strength={}{}",
+        scene.ssao.enabled ? "on" : "off", scene.ssao.radius, scene.ssao.strength,
+        scene.deferred ? "" : " (needs path=deferred)");
     const auto renderInfo = std::format("[RENDER] view={} path={}",
-        !scene.showOcclusion ? "final" : scene.deferred ? "ssao" : "ssao (needs path=deferred)",
+        !scene.showOcclusion ? "final" : !scene.deferred ? "ssao (needs path=deferred)" :
+        scene.ssao.enabled ? "ssao" : "ssao (needs ssao.enabled=on)",
         scene.deferred ? "deferred" : "forward");
     if (name.starts_with("render.")) return renderInfo;
     if (name.starts_with("shadow.")) return shadowInfo;
+    if (name.starts_with("ssao.")) return ssaoInfo;
     if (name.starts_with("post.")) return postInfo;
     if (name.starts_with("light.")) return lightInfo;
     if (name.starts_with("material.")) return materialInfo;
     if (name.starts_with("camera.")) return cameraInfo;
-    return prefix + lightInfo + '\n' + materialInfo + '\n' + cameraInfo + '\n' + postInfo + '\n' + shadowInfo + '\n' + renderInfo;
+    return prefix + lightInfo + '\n' + materialInfo + '\n' + cameraInfo + '\n' + postInfo + '\n' + shadowInfo + '\n' + ssaoInfo + '\n' + renderInfo;
 }

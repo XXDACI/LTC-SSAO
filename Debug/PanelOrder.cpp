@@ -7,11 +7,12 @@
 #include <sstream>
 
 namespace {
-constexpr const char* keys[] = {"Sections", "Floor", "Model"};
+constexpr const char* keys[] = {"Sections", "Floor", "Model", "Shadows"};
 const std::vector<std::string> defaults[] = {
     {"Camera", "Area Light", "Shadows & AO", "Floor Material", "Model", "Post Processing", "Presets"},
     {"Surface relief", "Texture maps"},
-    {"Transform", "Material"}
+    {"Transform", "Material"},
+    {"Shadows", "SSAO"}
 };
 static_assert(std::size(keys) == PanelOrder::Count && std::size(defaults) == PanelOrder::Count);
 }

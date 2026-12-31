@@ -7,7 +7,7 @@
 // The user drags a title up or down. ImGui saves the order with the layout.
 class PanelOrder {
 public:
-    enum List { Sections, Floor, Model, Count };
+    enum List { Sections, Floor, Model, Shadows, Count };
     PanelOrder() { Reset(); }
     void Attach(); // Before the layout file is read.
     void Reset();

@@ -25,6 +25,14 @@ struct ShadowSettings {
     static constexpr int MemoryMiB(int points) { return points*(MapSize(points)/512)*(MapSize(points)/512); }
 };
 
+// Ambient light that shapes on the screen keep away. Needs the deferred path.
+struct OcclusionSettings {
+    static constexpr float MinRadius = .1f, MaxRadius = 2, MaxStrength = 4;
+    bool enabled = true;
+    float radius = .5f; // How far to look, at model scale 1. A quarter of the longest side of the model.
+    float strength = 1; // A power. 0 = no effect, 1 = as counted.
+};
+
 struct Scene {
     // true = store the surfaces first, then light each pixel once. false = light while drawing.
     bool deferred = true;
@@ -34,6 +42,7 @@ struct Scene {
     Material floor;
     PostSettings post;
     ShadowSettings shadow;
+    OcclusionSettings ssao;
     std::shared_ptr<const Model> model;
     inline static const cy::Vec3f ModelStart{0.f,0.f,2.f};
     inline static const cy::Vec3f BuiltinStart{0.f,0.f,2.5f};

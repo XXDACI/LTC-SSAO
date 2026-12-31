@@ -1571,10 +1571,26 @@ void CheckFloors()
     run("save floor");
     run("reset");
     run("load floor");
-    Require(original==shot() && info==run("info"),"LTC12 preset round trip");
+    Require(original==shot() && info==run("info"),"LTC13 preset round trip");
     std::ifstream current("framecheck-presets/ltc-floor.txt");
     std::string body((std::istreambuf_iterator<char>(current)), {});
-    Require(body.starts_with("LTC12\n"),"LTC12 format");
+    Require(body.starts_with("LTC13\n"),"LTC13 format");
+    body.resize(body.rfind('\n',body.size()-2)+1);
+    for (auto bad : {"","2 0.5 1\n","1 0.05 1\n","1 2.1 1\n","1 0.5\n","1 0.5 -1\n","1 0.5 4.1\n","1 0.5 1 0\n"}) {
+        std::ofstream("framecheck-presets/ltc-badssao.txt") << body << bad;
+        Require(parser.Execute("load badssao",camera,scene).starts_with("[ERROR]") &&
+                run("info")==info,"bad SSAO settings must not change scene");
+    }
+    std::ofstream("framecheck-presets/ltc-ssao.txt") << body << "0 0.8 2.5\n";
+    run("load ssao");
+    Require(!scene.ssao.enabled && scene.ssao.radius==.8f && scene.ssao.strength==2.5f,"LTC13 SSAO settings");
+    body.replace(0,5,"LTC12");
+    std::ofstream("framecheck-presets/ltc-old12.txt") << body;
+    run("load old12");
+    Require(!scene.ssao.enabled && scene.ssao.radius==.8f && scene.ssao.strength==2.5f,
+            "LTC12 keeps the current SSAO settings");
+    run("ssao.reset");
+    Require(run("info")==info,"SSAO reset");
     body.resize(body.rfind('\n',body.size()-2)+1);
     std::ofstream("framecheck-presets/ltc-badshadow.txt") << body << "1 10.5\n";
     Require(parser.Execute("load badshadow",camera,scene).starts_with("[ERROR]") &&
@@ -1780,13 +1796,13 @@ void CheckPanel()
     Require(scene.light.yaw>40,"light yaw slider");
     drag(60,635+rows,60,635+rows);
     Require(scene.light.yaw==0,"reset rotation");
-    // Scroll past the open shadow group: header, title, checkbox, slider and button.
+    // Scroll past the open shadow and SSAO groups: header, two titles, checkboxes, sliders and buttons.
     const float gap=ImGui::GetStyle().ItemSpacing.y;
     const auto scrollTo=[&](float y) {
         ImGui::SetScrollY(controls,y);
         for (int i=0;i<3;++i) frame();
     };
-    scrollTo(4*step+ImGui::GetTextLineHeightWithSpacing()+gap);
+    scrollTo(8*step+2*(ImGui::GetTextLineHeightWithSpacing()+gap));
     drag(60,609+4*step+rows,167,609+4*step+rows);
     Require(scene.floor.Roughness()>.65f,"floor roughness slider");
     scrollTo(0);
@@ -2110,6 +2126,11 @@ void CheckPanel()
     Require(!scene.shadow.enabled,"shadow checkbox");
     pressShadow("Reset shadows");
     Require(scene.shadow.enabled && scene.model,"reset shadows");
+    pressShadow("Enable SSAO");
+    Require(!scene.ssao.enabled,"SSAO checkbox");
+    scene.ssao.radius=1.5f;
+    pressShadow("Reset SSAO");
+    Require(scene.ssao.enabled && scene.ssao.radius==.5f && scene.shadow.enabled,"reset SSAO");
     categories->StateStorage.SetInt(categories->GetID("###Shadows & AO"), 0);
     for (int i=0;i<3;++i) paint();
     ImGui::SetScrollY(categories,categories->ScrollMax.y);
@@ -2441,7 +2462,7 @@ void CheckPanelOrder()
         return std::vector<float>{f.Roughness(), f.metallic, f.f0, f.ambient, f.normalStrength, f.heightScale,
             f.tiling.x, f.tiling.y, f.offset.x, f.offset.y, f.albedoGain, float(f.pom), float(f.fresnel), float(f.refine),
             scene.modelScale, scene.modelRoughness, scene.modelPosition.x, scene.modelPosition.y, scene.modelRotation.x,
-            scene.modelTint.x, scene.light.Width(), scene.shadow.bias, scene.post.exposure};
+            scene.modelTint.x, scene.light.Width(), scene.shadow.bias, scene.ssao.radius, scene.ssao.strength, scene.post.exposure};
     };
     const auto before = values();
     drag(row(group("Texture maps")), row(group("Surface relief"))-20);
@@ -2456,6 +2477,11 @@ void CheckPanelOrder()
     frames(3);
     drag(row(group("Material", "Model")), row(group("Transform", "Model"))-10);
     Require(saved().find("Model=Material|Transform") != std::string::npos, "drag a model group");
+    foldAll();
+    open("Shadows & AO", 1);
+    frames(3);
+    drag(row(group("SSAO", "Shadows")), row(group("Shadows", "Shadows"))-10);
+    Require(saved().find("Shadows=SSAO|Shadows") != std::string::npos, "drag the SSAO group");
     Require(values() == before, "a drag changed a value");
 
     // The order survives a restart. A damaged line still yields every section once.
@@ -2512,7 +2538,7 @@ void CheckDeferred()
     // Stored values are rounded, so allow three steps of 255. On a hard edge
     // rounding can also flip a pixel between lit and dark. Allow very few of those.
     auto compare = [&](const char* name) {
-        if (scene.model) scene.floor.ambient = 0; // SSAO dims it, but only on this path. See CheckOcclusion.
+        scene.ssao.enabled = false; // Only this path has it. See CheckOcclusion.
         const auto forward = frame(false), deferred = frame(true);
         int largest = 0;
         long changed = 0, flipped = 0;
@@ -2544,6 +2570,7 @@ void CheckDeferred()
     start(); run("material.fresnel off"); compare("no Fresnel");
     start(); run("model.load Assets/Models/utah_teapot.obj"); run("model.view"); compare("teapot");
     start(); run("model.demo"); compare("vase");
+    run("material.ambient 0.05"); compare("vase with ambient"); run("material.reset");
     camera.SetOrbit(-60,35,3); camera.SetTarget(scene.ModelPose().center); compare("vase close");
     camera.SetOrbit(-60,20,30); camera.SetTarget(scene.ModelPose().center); compare("vase far");
     run("light.shape star"); run("light.points 1"); compare("star, hard shadow");
@@ -2636,6 +2663,39 @@ void CheckOcclusion()
     Require(picture == frame(), "the view left the picture unchanged");
     run("render.view ssao");
 
+    // Switched off, the picture is the one without the effect, and there is nothing to view.
+    run("render.view final");
+    run("ssao.strength 0");
+    const auto none = frame();
+    Require(none != picture, "SSAO changes the picture");
+    run("ssao.reset");
+    run("ssao.enabled off");
+    Require(none == frame(), "SSAO off");
+    run("render.view ssao");
+    Require(none == frame() && run("render.view").find("needs ssao.enabled=on") != std::string::npos,
+            "no occlusion view while SSAO is off");
+    run("ssao.reset");
+    Require(gray == frame(), "SSAO reset");
+    // Strength is a power of the counted value. Radius reaches further.
+    run("ssao.strength 2");
+    const auto strong = frame();
+    for (size_t i=0; i<gray.size(); i+=4)
+        Require(std::abs(strong[i]-gray[i]*gray[i]/255.) <= 2, "SSAO strength");
+    run("ssao.strength 0");
+    Require(isWhite(frame()), "SSAO strength 0");
+    run("ssao.reset");
+    long dark[2]{};
+    for (int i=0; i<2; ++i) {
+        run(i ? "ssao.radius 2" : "ssao.radius 0.1");
+        for (auto v : frame()) dark[i] += 255-v;
+    }
+    std::cout << "Occlusion radius 0.1 / 2: darkness " << dark[0] << " / " << dark[1] << std::endl;
+    Require(dark[0] > 0 && dark[1] > 4*dark[0], "SSAO radius");
+    run("ssao.reset");
+    for (const char* bad : {"ssao.radius 0","ssao.radius 2.1","ssao.radius nan","ssao.strength -1","ssao.strength 5","ssao.enabled maybe"})
+        Require(commands.Execute(bad,camera,scene).starts_with("[ERROR]"), "invalid SSAO setting");
+    Require(run("ssao.info") == "[SSAO] enabled=on radius=0.5 strength=1", "SSAO info");
+
     // Nothing but the shapes and the camera counts.
     for (const char* change : {"light.phase 0.1","light.size 8 5","light.intensity 0","shadow.enabled off",
                                "material.preset stone","material.ambient 0","post.exposure 3","model.color 1 0 0"}) {
@@ -2649,7 +2709,10 @@ void CheckOcclusion()
         run(std::string("material.preset ")+preset);
         camera.SetOrbit(20,pitch,10);
         camera.SetPosition({1.5f,height,10});
-        Require(isWhite(frame()), "stripes on the open floor");
+        for (const char* radius : {"0.1","0.5","2"}) {
+            run(std::string("ssao.radius ")+radius);
+            Require(isWhite(frame()), "stripes on the open floor");
+        }
     }
 
     // Dark around the foot, fading with distance, the same picture at every size.

@@ -5,6 +5,7 @@ uniform sampler2D gNormal, gMaterial, gDepth;
 uniform sampler2D occlusion;
 uniform mat4 view;
 uniform float radius; // Same as in ssao.frag.
+uniform float strength; // 1 = as counted.
 out float openness;
 
 #include "../LTC/surface.glsl"
@@ -35,5 +36,6 @@ void main()
         sum += w * texelFetch(occlusion, q, 0).r;
         total += w;
     }
-    openness = sum / total; // This pixel itself always counts.
+    // This pixel itself always counts. The power leaves open places open.
+    openness = pow(max(sum / total, 0.0001), strength);
 }

@@ -86,7 +86,7 @@ render.view final
 ```
 
 - 灯板在这张图里看不见。它自己发光，不参加遮挡。
-- 用旧画法（Deferred rendering 没勾）时这一项是灰的，画面照常。旧画法没有 G-Buffer，算不了 SSAO。
+- 用旧画法（Deferred rendering 没勾）或关掉 SSAO 时这一项是灰的，画面照常。旧画法没有 G-Buffer，算不了 SSAO。
 - 预设不保存这个开关，Reset all 会关掉它。
 
 **实现**。`Shaders/SSAO/ssao.frag` 对每个像素从 G-Buffer 取出位置和法线，在表面上方的半球里撒 16 个点，看相机的深度图里有没有东西挡在点的前面。相邻像素把点转不同的角度，每 4 × 4 个像素重复。半径是模型最长边的四分之一，跟着 Scale 走。比半径远的东西慢慢不算，超过两倍就完全不算。地板用平的法线，砖缝不影响它。结果写进 `GBuffer` 的一张 R8 纹理。
@@ -95,7 +95,7 @@ render.view final
 
 ![左边没抹平，中间不管边直接平均，右边是现在用的](Docs/Phase13/blur.jpg)
 
-**耗时**。RTX 5090 笔记本显卡，1920×1080，Release x64。空地板多 0.25 ms，其中抹平约 0.1 ms。茶壶多 0.35 ms。花瓶近看多 0.3 到 1.4 ms，显卡会自己变速，两轮量的差得较多。这是 Phase 13 时打开和不打开的差，现在用 Deferred 时每一帧都要花这一份。
+**耗时**。RTX 5090 笔记本显卡，1920×1080，Release x64。空地板多 0.25 ms，其中抹平约 0.1 ms。茶壶多 0.35 ms。花瓶近看多 0.3 到 1.4 ms，显卡会自己变速，两轮量的差得较多。这是 Phase 13 时打开和不打开的差，最后的结果见 Phase 14。
 
 **验证**。CheckOcclusion 检查：空地板在 18 个机位都是纯白，换灯、材质和曝光时这张图一个字节都不变，茶壶放大 20 倍和缩小到 0.2 倍时壶底一样暗，悬空 3 个单位时地板不变暗，旧画法不受影响，网点抹掉了，暗没有漏过物体的边。抹平以前，另外用 CPU 按同样的公式算了一遍茶壶，有遮挡的 31 万个像素里 99.5% 相差不超过 1（满分 255）。平常的画面在 6 个场景里和改动前逐字节相同。
 
@@ -107,9 +107,38 @@ render.view final
 
 **实现**。`Shaders/LTC/deferred.frag` 把抹平后的结果乘到 `s.ao` 上。`light.glsl` 里只有环境光用到它，贴图自带的 AO 也在这里，两者相乘。旧画法没有 G-Buffer，所以没有 SSAO，两种画法在缝里和壶底会有差别。
 
-**验证**。CheckOcclusion 关掉灯，只留环境光，检查画面等于旧画法的画面乘以灰色的图。茶壶和花瓶在 Scale 1 和 20 时最多差 1.4（满分 255）。和改动前比较 9 个画面，没有像素变亮，空地板和 Ambient 为 0 时逐字节相同。CheckDeferred 比较两种画法时，有模型的场景把 Ambient 设为 0。
+**验证**。CheckOcclusion 关掉灯，只留环境光，检查画面等于旧画法的画面乘以灰色的图。茶壶和花瓶在 Scale 1 和 20 时最多差 1.4（满分 255）。和改动前比较 9 个画面，没有像素变亮，空地板和 Ambient 为 0 时逐字节相同。CheckDeferred 比较两种画法时，关掉 SSAO。
 
-开关、半径和强弱的滑条还没有做。
+**调整**。左侧 **3. Shadows & AO** 的 SSAO 一组。[面板](Docs/Phase14/panel.png)
+
+![上面 Strength 关、1、4，下面 Radius 0.1、0.5、2](Docs/Phase14/sliders.jpg)
+
+- **Enable SSAO** 开关。关掉后不再计算，不花时间。
+- **Radius** 看多远，0.1 到 2，默认 0.5，也就是模型最长边的四分之一，跟着 Scale 走。小的只剩窄缝，大的摊得很开。
+- **Strength** 多黑，0 到 4，默认 1。算法是求次方，空旷的地方始终不变，0 等于没有。
+- **Reset SSAO** 只还原这一组。打开 **View → Show SSAO only** 时调整，灰色的图也会跟着变。
+- 没有勾 Deferred rendering 时这一组是灰的。
+
+```text
+ssao.info
+ssao.enabled off
+ssao.radius 0.8
+ssao.strength 2
+ssao.reset
+```
+
+没有模型或 Ambient 为 0 时结果不会变，自动跳过计算。LTC13 预设保存这三项，读取更早的预设时保持当前值。
+
+**耗时**。RTX 5090 笔记本显卡，1920×1080，Release x64，关和开逐帧交替测量，三轮的中位数。这次显卡只跑在约 1.8 GHz，毫秒数不能和别处的表直接比，看差值。
+
+| 画面 | 关 | 开 | 多花 |
+|---|---|---|---|
+| 空地板 | 0.36 ms | 0.36 ms | 0 |
+| 整个茶壶 | 3.3 ms | 4.0 ms | 0.7 到 0.8 ms |
+| 整个花瓶 | 3.8 ms | 4.6 ms | 0.8 到 0.9 ms |
+| 花瓶近看 | 6.3 ms | 7.0 ms | 0.7 到 1.1 ms |
+
+加入滑条后，默认设置下 8 个画面与之前逐字节相同。
 
 ## Phase 19  模型的影子
 
@@ -125,7 +154,7 @@ render.view final
 - 点数不决定影子有多软，那由灯的大小和物体离地面的远近决定。[小灯和大灯](Docs/Phase19/size.png)
 - 滑条下面显示深度图占用的显存。32 个点 128 MiB，64 个点 256 MiB。**Reset light** 还原成 32。[面板](Docs/Phase19/light.png)
 
-紧接着的 **3. Shadows & AO** 管影子的开关和 Bias。SSAO 做好后，它的参数也放在这一栏。
+紧接着的 **3. Shadows & AO** 管影子的开关和 Bias。同一栏下面是 SSAO，见 Phase 14。
 
 - **Enable shadows** 开关影子。关掉后画面和加影子以前一样。
 - **Bias** 把被检查的点从表面抬起来一点，单位是深度图的格子，范围 0 到 10，默认 2。调到 0 会看见模型身上出现条纹，调得太大影子会跟物体脱开。
@@ -145,7 +174,7 @@ shadow.bias 2
 shadow.reset
 ```
 
-LTC12 预设保存点数、开关和 Bias。读取 LTC11 时点数保持当前值，读取 LTC1 至 LTC10 时影子设置全部保持当前值。
+LTC12 起的预设保存点数、开关和 Bias。读取 LTC11 时点数保持当前值，读取 LTC1 至 LTC10 时影子设置全部保持当前值。
 
 **实现**。AreaLight::SurfacePoints 把点均匀撒在灯的真实形状里。Renderer::DrawShadowMaps 从每个点画一张 32 位深度图，存进 Graphics/ShadowMaps 的一个 Texture Array，视野按模型包围球收紧。1 个点用 2048²，更多点用 1024²。灯、模型和点数都没变时不重画，只转镜头不会增加这部分开销。Shaders/LTC/shadow.glsl 里的 Visibility 判断一个点看不看得见，PatchVisibility 让每个点代表灯上的一小块（AreaLight::Patch）：先查 8 个位置找挡光物的远近，算出软边该多宽，再在这个宽度里做 16 次 PCF 取平均。SoftShadow 按每个点对漫反射和镜面反射的贡献加权，得到两个比例，再乘 LTC 的结果。模型表面用与光照相同的平滑法线判断影子，否则明暗交界处会按平三角形出现一格一格的黑块（Shadow Terminator）。[修之前与之后](Docs/Phase19/smooth.png)影子不可能到达的像素直接跳过。
 
@@ -365,7 +394,7 @@ material.info
 - **POM** 使用高度图的红通道，白高黑低。Depth 调节视差。关闭、Depth 为零、缺少或停用 Height 时保留原 UV。低角度按住右键用 A/D 移动更容易看到深度。只影响表面的采样，不改变几何、轮廓、深度缓冲或碰撞。
 - **Texture maps** 每行都能 Load、Replace、Clear 和独立启停。悬停可查看来源。支持 PNG、JPEG、BMP、TIFF，最大 4096² 像素总量，单边最多 8192。导入前先切到 Plain 可从空白开始。仅 Base color 按 sRGB 解码。其余按线性数据读取，标量图各自取 R，不自动拆分 ORM。Tiling 为 1 时每四个场景单位重复一次。
 - **Base color** 为底色乘数。Roughness 无图时直接使用，带图时 0.5 保持原值，其余值作偏移。Metallic 图存在并启用时取代滑条。F0 为非金属垂直入射反射率。AO 只调制 Ambient 漫反射补光，地板和模型共用这一份补光，Legacy 地板除外。所有内置材质和 Floor demo 默认 Ambient 为 0.02，灯后的地板微微可见。旧存档保留原补光值，LTC1 至 LTC4 没有这一项，按 0 读取。要灯后全黑，把 Ambient 调到 0。默认使用 Phase 6 Fresnel，可关闭重现常量 F0。
-- **Presets** 保存 LTC12。LTC1 至 LTC7 读取时底色增益沿用 1。内置贴图相对程序工作目录，自定义贴图记录绝对路径。移动外部文件后加载会报告缺图并使用回退值。替换失败保留原图。LTC1 至 LTC4 兼容旧着色模式，切换到 Legacy 可复现实验。
+- **Presets** 保存 LTC13，比 LTC12 多一行 SSAO 的开关、Radius 和 Strength。读取更早的预设时 SSAO 保持当前值。LTC1 至 LTC7 读取时底色增益沿用 1。内置贴图相对程序工作目录，自定义贴图记录绝对路径。移动外部文件后加载会报告缺图并使用回退值。替换失败保留原图。LTC1 至 LTC4 兼容旧着色模式，切换到 Legacy 可复现实验。
 
 在 Debug Log 中逐条输入。路径可包含空格。
 
@@ -404,7 +433,7 @@ material.reset
 - **Viewport** 默认在右上，画面直接从菜单下方开始。单独占用停靠区时隐藏标签栏，和其他面板合并时显示标签，方便切换。在渲染画面内按住鼠标右键进入自由相机模式，左键保留给编辑器。来自 `Graphics/ViewportTarget.cpp` 的 RGBA8 颜色纹理和 24 位深度纹理会随视口内容区调整大小。
 - **Debug Log** 默认在右下。可查看编辑器提示、预设反馈和命令结果。Clear 只清空日志。底部输入框支持回车和 Run。
 - 拖动标签可以在主窗口内浮动、合并或重新停靠，拖动分隔线可改尺寸。布局自动存到工作目录的 `ltc-layout.ini`，与灯光和相机预设分开保存。
-- 控制面板的栏目可以换顺序。按住彩色标题上下拖，蓝线标出会放到哪里，松开就放下，拖动时按 Esc 取消。单击标题仍是展开或收起。Floor Material 里的 Surface relief、Texture maps 和 Model 里的 Transform、Material 也能拖，只在自己那一栏里换位置。[拖动中和换过以后](Docs/Phase19/order.png)
+- 控制面板的栏目可以换顺序。按住彩色标题上下拖，蓝线标出会放到哪里，松开就放下，拖动时按 Esc 取消。单击标题仍是展开或收起。Floor Material 里的 Surface relief、Texture maps、Shadows & AO 里的 Shadows、SSAO 和 Model 里的 Transform、Material 也能拖，只在自己那一栏里换位置。[拖动中和换过以后](Docs/Phase19/order.png)
 - 栏目前面的编号跟着位置变。顺序跟布局一起存进 `ltc-layout.ini`，下次启动还在。**View → Reset panel order** 恢复默认顺序，**F2** 只重置窗口布局，不改栏目顺序。
 - **View → Viewport only** 隐藏控制面板和日志，保留顶部菜单。点击 **View → Back to editor** 即可返回之前的布局。**F1** 可来回切换，**F2** 重置默认布局，**F11** 切换主窗口全屏。编辑文本时先单击视口再按快捷键。
 
@@ -464,8 +493,9 @@ load wide
 | `camera.mode` | walk 或 fly |
 | `camera.smoothing` / `camera.inverty` | on 或 off |
 | `shadow.enabled` / `shadow.bias` | on 或 off 开关影子。bias 取 0 到 10，默认 2 |
+| `ssao.enabled` / `ssao.radius` / `ssao.strength` | on 或 off 开关 SSAO。radius 取 0.1 到 2，默认 0.5。strength 取 0 到 4，默认 1 |
 | `render.path` / `render.view` | forward 或 deferred 选画法。final 或 ssao 选看画面还是看遮挡 |
-| `light.info` / `material.info` / `shadow.info` / `camera.info` | 查询单组状态，改用 .reset 可复位对应组 |
+| `light.info` / `material.info` / `shadow.info` / `ssao.info` / `camera.info` | 查询单组状态，改用 .reset 可复位对应组 |
 | `save wide` / `load wide` | 保存或恢复当前场景参数与灯光周期位置，同名保存会覆盖 |
 | `reset` / `quit` | 全部复位或关闭程序 |
 

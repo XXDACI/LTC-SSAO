@@ -3,6 +3,7 @@
 // Second pass of deferred rendering. Lights each visible pixel once.
 uniform sampler2D gBase, gNormal, gMaterial, gDepth;
 uniform sampler2D occlusion; // From SSAO, 1 = open.
+uniform bool useOcclusion; // Off when SSAO was not drawn.
 uniform vec3 cameraPos;
 uniform mat4 view;
 out vec4 FragColor;
@@ -19,7 +20,7 @@ void main()
     if (id == 0) { FragColor = vec4(0, 0, 0, 1); return; } // Tagged like the floor.
 
     Surface s = Unpack(texelFetch(gBase, pixel, 0), texelFetch(gNormal, pixel, 0).rg, material);
-    s.ao *= texelFetch(occlusion, pixel, 0).r; // Dims the ambient light only.
+    if (useOcclusion) s.ao *= texelFetch(occlusion, pixel, 0).r; // Dims the ambient light only.
     vec3 fromCamera = ViewPosition(gl_FragCoord.xy, vec2(textureSize(gDepth, 0)),
                                    texelFetch(gDepth, pixel, 0).r);
     vec3 P = cameraPos + transpose(mat3(view)) * fromCamera;
