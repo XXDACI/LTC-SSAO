@@ -2512,6 +2512,7 @@ void CheckDeferred()
     // Stored values are rounded, so allow three steps of 255. On a hard edge
     // rounding can also flip a pixel between lit and dark. Allow very few of those.
     auto compare = [&](const char* name) {
+        if (scene.model) scene.floor.ambient = 0; // SSAO dims it, but only on this path. See CheckOcclusion.
         const auto forward = frame(false), deferred = frame(true);
         int largest = 0;
         long changed = 0, flipped = 0;
@@ -2543,7 +2544,6 @@ void CheckDeferred()
     start(); run("material.fresnel off"); compare("no Fresnel");
     start(); run("model.load Assets/Models/utah_teapot.obj"); run("model.view"); compare("teapot");
     start(); run("model.demo"); compare("vase");
-    run("material.ambient 0.05"); compare("vase with ambient"); run("material.reset");
     camera.SetOrbit(-60,35,3); camera.SetTarget(scene.ModelPose().center); compare("vase close");
     camera.SetOrbit(-60,20,30); camera.SetTarget(scene.ModelPose().center); compare("vase far");
     run("light.shape star"); run("light.points 1"); compare("star, hard shadow");
@@ -2692,6 +2692,38 @@ void CheckOcclusion()
         Renderer::Pick edge{rim[k]%960,539-rim[k]/960};
         renderer.Render(scene,camera,960,540,&edge);
         Require(edge.model, "the blur crossed an edge");
+    }
+
+    // Ambient light alone: the picture is the forward one times the gray one.
+    for (const char* load : {"model.load Assets/Models/utah_teapot.obj","model.demo"}) for (const char* scale : {"1","20"}) {
+        run("reset");
+        run("light.sweep off");
+        run("material.preset stone");
+        run(load);
+        run(std::string("model.scale ")+scale);
+        run("light.intensity 0");
+        run("material.ambient 0.5");
+        run("post.tone linear");
+        run("post.dither off");
+        camera.SetOrbit(30,35,3);
+        camera.SetPosition(scene.ModelPose().center+cy::Vec3f(1.2f,1.7f,2.1f)*scene.modelScale);
+        run("render.view ssao");
+        const auto open = frame();
+        run("render.view final");
+        const auto dimmed = frame();
+        run("render.path forward");
+        const auto full = frame();
+        run("render.path deferred");
+        double worst = 0;
+        int darker = 0;
+        for (size_t i=0; i<full.size(); ++i) {
+            if (i%4 == 3) continue;
+            worst = (std::max)(worst, std::abs(dimmed[i]-full[i]*std::pow(open[i]/255.,1/2.2)));
+            darker += dimmed[i]+5 < full[i];
+        }
+        std::cout << "Occlusion times ambient, scale " << scale << ": max error " << worst
+                  << ", darker " << darker << std::endl;
+        Require(worst <= 3 && darker > 10000, "SSAO must multiply the ambient light");
     }
     std::cout << "Occlusion checks passed." << std::endl;
 }

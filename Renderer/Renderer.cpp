@@ -28,7 +28,7 @@ Renderer::LightView Renderer::ViewFrom(const cy::Vec3f& eye, const cy::Vec3f& fa
 }
 
 // The shadow maps end at unit 10. Fragment shaders have at least 16 units.
-static constexpr int GBufferUnit = 11;
+static constexpr int GBufferUnit = 11, OcclusionUnit = 15;
 
 bool Renderer::Initialize()
 {
@@ -71,8 +71,8 @@ bool Renderer::Initialize()
     for (auto* program : {&lighting_, &ssao_, &blur_}) {
         program->Bind();
         for (int i=0; i<4; ++i) (*program)[tables[i]] = GBufferUnit+i;
+        if (program != &ssao_) (*program)["occlusion"] = OcclusionUnit;
     }
-    blur_["occlusion"] = 0;
     const char* samplers[]={"baseTex","normalTex","roughTex","metalTex","aoTex","heightTex"};
     for (auto* program : {&program_, &surfaces_}) {
         program->Bind();
@@ -290,14 +290,16 @@ void Renderer::Render(const Scene& scene, const Camera& camera, int width, int h
         glDisable(GL_FRAMEBUFFER_SRGB);
 
         glDisable(GL_DEPTH_TEST);
-        if (showOcclusion) { // Before the emitter joins the depth. It would darken the floor.
-            for (auto* program : {&ssao_, &blur_}) {
-                BindGBuffer(*program, frame);
-                (*program)["radius"] = .5f*scene.modelScale; // A quarter of the longest side of the model.
-                gbuffer_.BindOcclusion(program == &blur_);
-                fullScreen_.Draw();
-                glBindTexture(GL_TEXTURE_2D, gbuffer_.Occlusion(false)); // Unit 0, for the blur.
-            }
+        // SSAO, before the emitter joins the depth. It would darken the floor.
+        for (bool blurred : {false, true}) {
+            auto& program = blurred ? blur_ : ssao_;
+            BindGBuffer(program, frame);
+            program["radius"] = .5f*scene.modelScale; // A quarter of the longest side of the model.
+            gbuffer_.BindOcclusion(blurred);
+            fullScreen_.Draw();
+            glActiveTexture(GL_TEXTURE0+OcclusionUnit); // The blur reads the first one, the light the second.
+            glBindTexture(GL_TEXTURE_2D, gbuffer_.Occlusion(blurred));
+            glActiveTexture(GL_TEXTURE0);
         }
 
         // Second pass: one triangle over the screen lights every pixel once.
