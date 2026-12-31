@@ -268,7 +268,7 @@ void Renderer::DrawSurfaces(cy::GLSLProgram& program, const Scene& scene, const 
 
 void Renderer::Render(const Scene& scene, const Camera& camera, int width, int height, Pick* pick)
 {
-    if (pick) pick->model = false;
+    if (pick) { pick->model = false; pick->light = -1; }
     if (width <= 0 || height <= 0) return;
     // The caller may be rendering to the ImGui viewport or the default back buffer.
     GLint draw, read;
@@ -364,6 +364,7 @@ void Renderer::Render(const Scene& scene, const Camera& camera, int width, int h
     for (int i : lit) {
         program_["lightIntensity"] = scene.lights[i].Intensity();
         program_["lightColor"] = scene.lights[i].color;
+        program_["emitterTag"] = -float(i);
         panels_[i].mesh.Draw();
     }
 
@@ -372,6 +373,7 @@ void Renderer::Render(const Scene& scene, const Camera& camera, int width, int h
         GLfloat pixel[4]{};
         glReadPixels(pick->x, height - 1 - pick->y, 1, 1, GL_RGBA, GL_FLOAT, pixel);
         pick->model = pixel[3] == 2.f;
+        pick->light = pixel[3] <= 0.f ? int(-pixel[3]) : -1;
     }
 
     restore();

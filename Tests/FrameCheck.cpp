@@ -98,6 +98,27 @@ void CheckControls()
     for (int i=1; i<Scene::MaxLights; ++i)
         Require(scene.AddLight() && scene.selected == i && scene.Light().shadowPoints == 16, "add a light");
     Require(!scene.AddLight() && scene.lights.size() == 4, "light limit");
+    Require(!scene.DuplicateLight() && scene.lights.size() == 4, "copy limit");
+    for (float x : {0.f,49.f,-50.f,50.f}) {
+        Scene copies;
+        copies.Light().position = {x,3,1};
+        copies.Light().SetShape(AreaLight::Shape::Star);
+        copies.Light().SetSize(10,10);
+        copies.Light().yaw = 33;
+        copies.Light().color = {.2f,.4f,.6f};
+        copies.Light().shadowPoints = 7;
+        for (int i=1; i<4; ++i) {
+            Require(copies.DuplicateLight() && copies.selected == i, "copy a light");
+            const auto& a = copies.lights[0];
+            const auto& b = copies.Light();
+            Require(b.shape == a.shape && b.Width() == a.Width() && b.yaw == a.yaw && b.color == a.color &&
+                    b.shadowPoints == 7 && b.Intensity() == a.Intensity() && b.position.y == a.position.y &&
+                    b.position.z == a.position.z && std::abs(b.position.x) <= AreaLight::MaxPosition, "copied settings");
+            for (int j=0; j<i; ++j)
+                Require(std::abs(copies.lights[j].position.x-b.position.x) > 10, "copies overlap");
+            copies.selected = 0; // Copy the first one again. The places are taken by then.
+        }
+    }
     for (int i=0; i<4; ++i) for (int j=0; j<i; ++j)
         Require((scene.lights[i].Center()-scene.lights[j].Center()).Length() > 3, "new lights lie apart");
     input.SpecialKey(GLUT_KEY_RIGHT);
@@ -288,11 +309,12 @@ void CheckCommands()
     run("light.enabled off");
     run("light.shape polygon");
     run("light.sides 9");
-    run("light.add");
+    run("light.duplicate");
+    Require(scene.selected == 3 && !scene.Light().enabled && scene.Light().sides == 9, "duplicate command");
     run("light.shape ellipse");
     const auto many = run("light.list");
     Require(std::ranges::count(many,'\n') == 3 && run("info").starts_with(many), "light list");
-    for (const char* cmd : {"light.add", "light.select 0", "light.select 5", "light.select 1.5", "light.position 1 2",
+    for (const char* cmd : {"light.add", "light.duplicate", "light.select 0", "light.select 5", "light.select 1.5", "light.position 1 2",
           "light.position 0 51 0", "light.enabled maybe"}) {
         Require(run(cmd).starts_with("[ERROR]"), cmd);
         Require(run("light.list") == many, "invalid light command modified a light");
@@ -2565,6 +2587,174 @@ void CheckPanel()
     std::cout << "Docking checks passed." << std::endl;
 }
 
+// Lights are picked and dragged in the picture like the model.
+void CheckLightHandles()
+{
+    Renderer renderer;
+    Require(renderer.Initialize(), "handle renderer");
+    Scene scene;
+    Camera camera;
+    InputManager input(camera, scene);
+    CommandParser commands("framecheck-presets");
+    auto run = [&](const std::string& line) {
+        Require(!commands.Execute(line,camera,scene).starts_with("[ERROR]"), "handle command");
+    };
+    run("light.preset orange-blue");
+    camera.SetOrbit(0,8,14);
+    camera.SetTarget(scene.lights[0].Center()*.5f+scene.lights[1].Center()*.5f);
+
+    ControlPanel panel;
+    Require(panel.Initialize(nullptr), "handle panel");
+    auto paint = [&](int n = 1) {
+        while (n--) panel.DrawFrame(renderer,scene,camera,input,1280,820);
+        Require(glGetError() == GL_NO_ERROR, "handle render error");
+    };
+    paint(5);
+    auto& io = ImGui::GetIO();
+    // Where a point of the scene is in the window.
+    auto screen = [&](const cy::Vec3f& p) {
+        const auto r = ImGui::FindWindowByName("Viewport")->InnerRect;
+        const int w = int(r.GetWidth()), h = int(r.GetHeight());
+        const auto c = camera.Frame(float(w)/h).viewProjection*cy::Vec4f(p,1.f);
+        return ImVec2(r.Min.x+w*(.5f+.5f*c.x/c.w),r.Min.y+h*(.5f-.5f*c.y/c.w));
+    };
+    auto move = [&](ImVec2 p) { io.AddMousePosEvent(p.x,p.y); paint(); };
+    auto button = [&](bool down) { io.AddMouseButtonEvent(0,down); paint(); };
+    auto click = [&](ImVec2 p) { move(p); button(true); button(false); paint(); };
+    auto tap = [&](ImGuiKey key) { io.AddKeyEvent(key,true); paint(); io.AddKeyEvent(key,false); paint(); };
+    auto plus = [](ImVec2 p, float x, float y) { return ImVec2(p.x+x,p.y+y); };
+    // The mouse looks for the handle itself.
+    auto grab = [&](ImVec2 middle, ImGuizmo::MOVETYPE type) {
+        for (int r=30; r<130; r+=6) for (int a=0; a<72; ++a) {
+            const ImVec2 p(middle.x+r*std::cos(a*.0873f),middle.y+r*std::sin(a*.0873f));
+            move(p);
+            if (ImGuizmo::GetHoveredHandleType() == type) { button(true); return p; }
+        }
+        Require(false,"handle not found");
+        return middle;
+    };
+    auto same = [](const AreaLight& a, const AreaLight& b) {
+        return a.position == b.position && a.yaw == b.yaw && a.pitch == b.pitch && a.roll == b.roll &&
+               a.Width() == b.Width() && a.Height() == b.Height() && a.Phase() == b.Phase();
+    };
+
+    // The renderer says which light a pixel shows, in both paths. A click changes no pixel.
+    for (bool deferred : {false,true}) {
+        scene.deferred = deferred;
+        renderer.Render(scene,camera,960,540);
+        const auto plain = ReadFrame();
+        for (int i=0; i<2; ++i) {
+            const auto c = camera.Frame(960.f/540).viewProjection*cy::Vec4f(scene.lights[i].Center(),1.f);
+            Renderer::Pick hit{int(480+480*c.x/c.w),int(270-270*c.y/c.w)};
+            renderer.Render(scene,camera,960,540,&hit);
+            Require(hit.light == i && !hit.model, "which light");
+            Require(ReadFrame() == plain, "a pick changes the picture");
+        }
+        Renderer::Pick sky{480,4,true,3}, floor{480,530,true,3}, outside{-1,5,true,3};
+        for (auto* p : {&sky,&floor,&outside}) {
+            renderer.Render(scene,camera,960,540,p);
+            Require(p->light == -1 && !p->model, "empty pixel is a light");
+        }
+    }
+
+    // Without a model: click a light, move, cancel, rotate, resize.
+    scene.selected = 0;
+    const auto first = scene.lights[0];
+    auto at = screen(scene.lights[1].Center());
+    click(at);
+    Require(scene.selected == 1 && !panel.EditingTransform(), "click picks a light");
+    const auto before = scene.lights[1];
+    const auto eye = camera.Position();
+    auto p = grab(at,ImGuizmo::MT_MOVE_Y);
+    Require(panel.EditingTransform(), "drag a light");
+    move(plus(p,0,-40)); paint();
+    Require(scene.lights[1].position.y > before.position.y+.2f && scene.lights[1].position.x == before.position.x &&
+            scene.lights[1].position.z == before.position.z, "a light moves up");
+    Require(same(scene.lights[0],first) && camera.Position() == eye, "only the picked light moves");
+    tap(ImGuiKey_Escape); button(false);
+    Require(same(scene.lights[1],before) && !panel.EditingTransform(), "cancel a light");
+    tap(ImGuiKey_E);
+    p = grab(at,ImGuizmo::MT_ROTATE_Y);
+    move(plus(p,30,8)); paint(); button(false);
+    auto turned = scene.lights[1];
+    Require(std::abs(std::remainder(turned.yaw-before.yaw,360.f)) > 3 && std::abs(turned.pitch-before.pitch) < .01f &&
+            std::abs(turned.roll-before.roll) < .01f && turned.position == before.position, "a light turns in place");
+    for (auto axis : {ImGuizmo::MT_ROTATE_X,ImGuizmo::MT_ROTATE_Z}) {
+        // Many small steps, through pitch 90. The light must follow without a jump.
+        scene.lights[1] = before;
+        p = grab(at,axis);
+        auto old = scene.lights[1].Axes();
+        for (int i=1; i<=60; ++i) {
+            move(plus(p,i*2.f,i*3.f));
+            const auto now = scene.lights[1].Axes();
+            for (int k=0; k<2; ++k) Require((now[k]-old[k]).Length() < .5f, "a light jumps while turning");
+            old = now;
+        }
+        button(false);
+        const auto start = before.Axes();
+        Require((old[0]-start[0]).Length()+(old[1]-start[1]).Length() > .2f, "a light turns about X and Z");
+    }
+    scene.lights[0].SetSize(2,1);
+    scene.lights[0].SetShape(AreaLight::Shape::Rectangle);
+    at = screen(scene.lights[0].Center());
+    click(at);
+    Require(scene.selected == 0, "click the other light");
+    tap(ImGuiKey_R);
+    move(at); button(true); move(plus(at,30,0)); paint();
+    Require(std::abs(scene.lights[0].Width()-2.6f) < .02f && std::abs(scene.lights[0].Height()-1.3f) < .02f, "resize a light");
+    for (int i=1; i<20; ++i) move(plus(at,30.f*i,0));
+    Require(std::abs(scene.lights[0].Width()-2*scene.lights[0].Height()) < .001f && scene.lights[0].Width() <= 10,
+            "proportions at the limit");
+    button(false);
+    scene.lights[0] = first;
+
+    // A swinging light stops when it is grabbed. Escape lets it swing again.
+    scene.lights[0].SetSweeping(true);
+    tap(ImGuiKey_W);
+    p = grab(screen(scene.lights[0].Center()),ImGuizmo::MT_MOVE_Y);
+    Require(!scene.lights[0].Sweeping(), "a grabbed light stops");
+    tap(ImGuiKey_Escape); button(false);
+    Require(scene.lights[0].Sweeping(), "swing after cancel");
+    scene.lights[0] = first;
+
+    // Deleting ends the handles. Empty space deselects.
+    paint();
+    at = screen(scene.lights[1].Center());
+    click(at);
+    run("light.remove");
+    paint();
+    move(at); button(true);
+    Require(!panel.EditingTransform() && scene.lights.size() == 1, "handles after delete");
+    button(false);
+    at = screen(scene.lights[0].Center());
+    click(at);
+    p = grab(at,ImGuizmo::MT_MOVE_Y); button(false);
+    click(screen({0,8,-4}));
+    move(p); button(true);
+    Require(!panel.EditingTransform(), "empty click deselects a light");
+    button(false);
+
+    // Model and light take turns. Only what was clicked last moves.
+    run("model.demo");
+    run("model.view");
+    camera.SetOrbit(camera.Yaw(),14,9);
+    run("light.preset warm-cool");
+    paint(3);
+    const auto place = scene.modelPosition;
+    at = screen(scene.lights[1].Center());
+    click(at);
+    Require(scene.selected == 1, "pick a light beside the model");
+    const auto lamp = scene.lights[1];
+    p = grab(at,ImGuizmo::MT_MOVE_Y); move(plus(p,0,-20)); paint(); button(false);
+    Require(scene.modelPosition == place && scene.lights[1].position.y > lamp.position.y, "the light moves, not the model");
+    const auto lifted = scene.lights[1];
+    at = screen(scene.ModelPose().center);
+    click(at);
+    p = grab(at,ImGuizmo::MT_MOVE_Y); move(plus(p,0,-20)); paint(); button(false);
+    Require(scene.modelPosition.y > place.y && same(scene.lights[1],lifted), "the model moves, not the light");
+    std::cout << "Light picking and handles passed." << std::endl;
+}
+
 // Titles move by dragging, fold by clicking, and never change a value on the way.
 void CheckPanelOrder()
 {
@@ -3201,6 +3391,7 @@ int main(int argc, char** argv)
         CheckOcclusion();
         CheckPostProcessing();
         CheckPanel();
+        CheckLightHandles();
         CheckPanelOrder();
         std::cout << "Controls and frame checks passed." << std::endl;
     } catch (const std::exception& error) {

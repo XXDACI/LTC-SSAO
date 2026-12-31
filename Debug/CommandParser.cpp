@@ -36,7 +36,7 @@ constexpr Command commands[] = {
     {"shadow.info"}, {"shadow.reset"}, {"shadow.enabled", "[on|off]", 1}, {"shadow.bias", "[0..10]", 1},
     {"ssao.info"}, {"ssao.reset"}, {"ssao.enabled", "[on|off]", 1},
     {"ssao.radius", "[0.1..2]", 1}, {"ssao.strength", "[0..4]", 1},
-    {"light.list"}, {"light.preset", "[warm-cool|orange-blue]", 1}, {"light.add"}, {"light.remove"}, {"light.select", "[1..4]", 1},
+    {"light.list"}, {"light.preset", "[warm-cool|orange-blue]", 1}, {"light.add"}, {"light.duplicate"}, {"light.remove"}, {"light.select", "[1..4]", 1},
     {"light.enabled", "[on|off]", 1}, {"light.position", "[x y z]", 3},
     {"light.info"}, {"light.reset"}, {"light.demo"},
     {"light.shape","[rectangle|disk|ellipse|triangle|polygon|star]",1},
@@ -533,6 +533,8 @@ std::string CommandParser::Execute(const std::string& line, Camera& camera, Scen
             scene = {};
         } else if (name == "light.add") {
             if (!scene.AddLight()) throw std::runtime_error(std::format("At most {} lights.",Scene::MaxLights));
+        } else if (name == "light.duplicate") {
+            if (!scene.DuplicateLight()) throw std::runtime_error(std::format("At most {} lights.",Scene::MaxLights));
         } else if (name == "light.remove") {
             if (!scene.RemoveLight()) throw std::runtime_error("The last light stays. Use light.enabled off.");
         } else if (name == "light.reset") light = scene.FreshLight(scene.selected);

@@ -140,8 +140,10 @@ void CameraControls(Camera& camera, bool& showTiming)
 }
 
 // One row per light. A click picks the one that the controls below change.
-void LightList(Scene& scene)
+// Returns true when the user picks or makes a light, so the viewport can show its handles.
+bool LightList(Scene& scene)
 {
+    bool picked=false;
     for (int i=0; i<int(scene.lights.size()); ++i) {
         auto& light=scene.lights[i];
         ImGui::PushID(i);
@@ -150,15 +152,20 @@ void LightList(Scene& scene)
         ImGui::SameLine();
         const float side=ImGui::GetFrameHeight();
         const ImVec4 color(light.color.x,light.color.y,light.color.z,1);
-        if (ImGui::ColorButton("##color",color,ImGuiColorEditFlags_NoTooltip|ImGuiColorEditFlags_NoDragDrop,{side,side}))
+        if (ImGui::ColorButton("##color",color,ImGuiColorEditFlags_NoTooltip|ImGuiColorEditFlags_NoDragDrop,{side,side})) {
             scene.selected=i;
+            picked=true;
+        }
         ImGui::SameLine();
         const auto name="Light "+std::to_string(i+1)+"   "+AreaLight::Names[int(light.shape)]+(light.enabled ? "" : "   (off)");
-        if (ImGui::Selectable((name+"###row").c_str(),scene.selected==i)) scene.selected=i;
+        if (ImGui::Selectable((name+"###row").c_str(),scene.selected==i)) {
+            scene.selected=i;
+            picked=true;
+        }
         ImGui::PopID();
     }
     ImGui::BeginDisabled(int(scene.lights.size())==Scene::MaxLights);
-    if (ImGui::Button("Add light")) scene.AddLight();
+    if (ImGui::Button("Add light")) picked|=scene.AddLight();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
         ImGui::SetTooltip("Up to %d lights. Each one has its own shadow\nand is one more pass over the picture.",Scene::MaxLights);
     ImGui::EndDisabled();
@@ -168,11 +175,18 @@ void LightList(Scene& scene)
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
         ImGui::SetTooltip("Deletes the selected light. The last one stays.");
     ImGui::EndDisabled();
+    ImGui::SameLine();
+    ImGui::BeginDisabled(int(scene.lights.size())==Scene::MaxLights);
+    if (ImGui::Button("Duplicate")) picked|=scene.DuplicateLight();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("Puts a copy of the selected light beside it. Up to %d lights.",Scene::MaxLights);
+    ImGui::EndDisabled();
+    return picked;
 }
 
-void LightControls(Scene& scene, const Camera& camera)
+bool LightControls(Scene& scene, const Camera& camera)
 {
-    LightList(scene);
+    const bool picked=LightList(scene);
     for (int i=0; i<int(std::size(Scene::PairNames)); ++i) {
         if (i) ImGui::SameLine();
         if (ImGui::Button(Scene::PairNames[i])) scene.SetLightPair(i,camera.Position());
@@ -240,6 +254,7 @@ void LightControls(Scene& scene, const Camera& camera)
     ImGui::PopID();
     ImGui::SameLine();
     if (ImGui::Button("Reset light")) light = scene.FreshLight(scene.selected);
+    return picked;
 }
 
 void ShadowControls(ShadowSettings& shadow)
@@ -454,7 +469,7 @@ bool ControlPanel::Initialize(const char* layout)
     io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
     io.ConfigWindowsMoveFromTitleBarOnly = true;
     Append("[INFO] Scene > Floor demo for a close view. Floor Material > Surface changes the finish.");
-    Append("[INFO] Click the model. W/E/R tools, Space cycle, F focus. Esc cancels a drag.");
+    Append("[INFO] Click the model or a light. W/E/R tools, Space cycle, F focus. Esc cancels a drag.");
     Append("[INFO] Hold RMB to look. WASD moves, Q/E down/up, wheel adjusts speed.");
     Append("[INFO] Area Light > Play sweep moves the lamp. Drag Cycle to pause. F1 toggles the viewport.");
     SetUiScale(1.0f);
@@ -740,7 +755,9 @@ void ControlPanel::Section(const std::string& name, int slot, Scene& scene, Came
     order_.Title(PanelOrder::Sections, slot);
     if (!open) return;
     if (name == "Camera") CameraControls(camera, showTiming_);
-    else if (name == "Area Light") LightControls(scene, camera);
+    else if (name == "Area Light") {
+        if (LightControls(scene, camera)) gizmo_.ShowLight(scene);
+    }
     else if (name == "Shadows & AO") DarkControls(scene, order_);
     else if (name == "Floor Material") {
         const auto update = MaterialControls(scene.floor, order_);
@@ -947,7 +964,7 @@ void ControlPanel::DrawViewport(Renderer& renderer, Scene& scene, Camera& camera
         target_.Bind();
         renderer.Render(scene, camera, viewWidth_, viewHeight_, pick ? &query : nullptr);
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
-        if (pick) gizmo_.Picked(query.model);
+        if (pick) gizmo_.Picked(scene,query.model,query.light);
     } else {
         gizmo_.Release();
     }
@@ -981,7 +998,7 @@ void ControlPanel::DrawFrame(Renderer& renderer, Scene& scene, Camera& camera,
     ImGui::GetIO().DisplaySize = {float(width), float(height)};
     ImGui::NewFrame();
     Layout(scene, camera);
-    if (scene.model) ImGuizmo::BeginFrame();
+    ImGuizmo::BeginFrame();
     if (!focused_) {
         Controls(scene, camera);
         LogWindow(scene, camera);

@@ -14,7 +14,7 @@ class Renderer {
 public:
     bool Initialize();
     // Optional single-pixel query in top-left viewport coordinates.
-    struct Pick { int x, y; bool model = false; };
+    struct Pick { int x, y; bool model = false; int light = -1; };
     void Render(const Scene& scene, const Camera& camera, int width, int height, Pick* pick = nullptr);
 
 private:

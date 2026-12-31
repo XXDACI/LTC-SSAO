@@ -42,6 +42,8 @@ public:
     float Radius() const { return width_*.5f; }
     void SetRadius(float r) { SetSize(2*r,2*r); }
     void ResetRotation() { yaw=pitch=roll=0; }
+    // Unit vectors along the width and the height.
+    std::array<cy::Vec3f,2> Axes() const;
 
     // Clockwise outline as seen from the emitting side.
     using Corners = std::vector<cy::Vec3f>;
@@ -59,8 +61,6 @@ public:
     float Intensity() const { return intensity_; }
 
 private:
-    // Unit vectors along the width and the height.
-    std::array<cy::Vec3f,2> Axes() const;
     double phase_ = 0;
     bool sweeping_ = false;
     float width_ = 2.5f;

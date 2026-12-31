@@ -21,11 +21,12 @@ Pop-Location
 
 ![左上只开橙灯，右上只开蓝灯，左下两盏都开，右下把蓝灯往后移](Docs/Phase15/lights.jpg)
 
-最多 4 盏灯，每盏都有自己的影子。前两步已经完成，在画面里点选和拖动灯是第三步。
+最多 4 盏灯，每盏都有自己的影子。灯可以在画面里直接点选和拖动。
 
 **怎么用**。[Area Light 栏](Docs/Phase15/panel.png)最上面是灯的列表，一行一盏。
 
 - **Add light** 加一盏灯，自动放在没有灯的地方，默认 16 个影子点。加到 4 盏后按钮变灰。
+- **Duplicate** 复制选中的灯，形状、颜色、亮度、角度都一样，放在它的右边（X 方向）。复制后直接选中新的那盏。
 - 点一行选中那盏灯。下面的滑条、方向键和 light 命令都只改选中的这一盏。
 - 行首的勾是开关。关掉的灯不发光，灯板不显示，深度图的显存也还回去。
 - **Delete light** 删掉选中的灯。最后一盏删不掉，可以把它关掉。
@@ -33,6 +34,16 @@ Pop-Location
 - **Reset light** 只重置选中的灯，回到没有别的灯的地方。三个 demo 会把灯换回一盏。
 
 ![左边 Warm / cool，右边 Orange / blue](Docs/Phase15/pairs.jpg)
+
+![移动、旋转、缩放，最后复制一盏再拖开](Docs/Phase15/handles.jpg)
+
+**在画面里摆灯**。点一下灯板就选中那盏灯，灯上出现手柄。点花瓶，手柄就回到花瓶。点空白处取消选择。操作和 [Phase 11.1](#phase-111--在视口里摆放模型) 摆模型一样。
+
+- **W** 移动，**E** 旋转，**R** 等比缩放，**Space** 换工具，拖动时按 **Esc** 退回原来的样子。
+- 点列表里的一行、Add light 或 Duplicate，手柄也会出现在那盏灯上。灯跑到画面外或者被花瓶挡住时，从列表里选。
+- 缩放保持宽高比例，碰到 0.2 或 10 就停。只想改宽或高，用滑条。
+- 正在 Play sweep 的灯，一抓住就停下来，按 Esc 会接着走。
+- **F** 仍然是把镜头对准模型。松手以后不能撤销。
 
 **一点就摆好**。**Warm / cool** 是暖黄和淡蓝两盏长方形灯，**Orange / blue** 是橙色长方形灯和蓝色圆灯。两盏灯站在模型的左后和右后，都对着模型，三者成三角形，每盏 16 个影子点。
 
@@ -48,6 +59,7 @@ light.preset warm-cool
 light.preset orange-blue
 light.list
 light.add
+light.duplicate
 light.select 2
 light.position 2.8 2.4 2
 light.enabled off
@@ -280,7 +292,7 @@ LTC12 起的预设保存点数、开关和 Bias。读取 LTC11 时点数保持�
 
 [视口与面板实测](Docs/Phase11.1/move.png) · [沿地面移动](Docs/Phase11.1/plane.png) · [旋转实测](Docs/Phase11.1/turned.png)
 
-Debug/TransformGizmo.cpp 集成 [ImGuizmo](https://github.com/CedricGuillemet/ImGuizmo)（MIT，版本记录见 Dependencies/ImGuizmo/SOURCE.md）。深度测试后，HDR alpha 为 0 表示灯板，1 表示背景或地板，2 表示模型。只在选取时读一个像素。切换或清空模型会释放旧手柄。当前模式固定使用世界方向，只有一个活动模型。
+Debug/TransformGizmo.cpp 集成 [ImGuizmo](https://github.com/CedricGuillemet/ImGuizmo)（MIT，版本记录见 Dependencies/ImGuizmo/SOURCE.md）。深度测试后，HDR alpha 为 0、−1、−2、−3 表示第几盏灯的灯板，1 表示背景或地板，2 表示模型。只在选取时读一个像素。切换或清空模型会释放旧手柄。当前模式固定使用世界方向，模型和灯共用一套手柄，同一时刻只在其中一个上面。
 
 ## Phase 9  模型选择与静态 OBJ / FBX 导入
 
@@ -551,7 +563,7 @@ load wide
 | 命令 | 用法 |
 | --- | --- |
 | `help` / `info` / `history` | 查看命令、全部参数或最近 32 条输入 |
-| `light.list` / `light.add` / `light.remove` | 列出所有的灯，加一盏，删掉选中的一盏。最多 4 盏，最少 1 盏 |
+| `light.list` / `light.add` / `light.duplicate` / `light.remove` | 列出所有的灯，加一盏，复制选中的一盏，删掉选中的一盏。最多 4 盏，最少 1 盏 |
 | `light.preset` | 换成两盏摆好的灯，warm-cool 或 orange-blue |
 | `light.select` | 选中第几盏灯，从 1 数起。其余 light 命令只改选中的灯 |
 | `light.enabled` / `light.position` | on 或 off 开关选中的灯。位置 X、Y、Z 各为 -50 到 50，如 `light.position 2.8 2.4 2` |

@@ -3,6 +3,7 @@
 in vec3 vWorldPos, vNormal;
 uniform bool drawModel;
 uniform bool drawEmitter;
+uniform float emitterTag; // 0, -1, -2... says which light a clicked pixel belongs to.
 uniform vec3 cameraPos;
 out vec4 FragColor;
 
@@ -16,7 +17,7 @@ void main()
     {
         vec3 col = (twoSided || gl_FrontFacing) ? ToLinear(lightColor) * lightIntensity : vec3(0.0);
         // The HDR alpha channel masks uniform emitters out of floor dithering.
-        FragColor = vec4(col, 0.0);
+        FragColor = vec4(col, emitterTag);
         return;
     }
 

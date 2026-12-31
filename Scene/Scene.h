@@ -67,6 +67,22 @@ struct Scene {
         selected = int(lights.size())-1;
         return true;
     }
+    // A copy with the same settings beside the selected light.
+    bool DuplicateLight() {
+        if (int(lights.size()) == MaxLights) return false;
+        auto copy = Light();
+        const float step = (std::max)(copy.Width(),copy.Height())+.5f;
+        const float side = copy.position.x+3*step > AreaLight::MaxPosition ? -step : step;
+        const auto taken = [&] {
+            return std::any_of(lights.begin(),lights.end(),[&](const AreaLight& l) {
+                return (l.position-copy.position).Length() < .5f*step;
+            });
+        };
+        do copy.position.x += side; while (taken());
+        lights.push_back(copy);
+        selected = int(lights.size())-1;
+        return true;
+    }
     bool RemoveLight() {
         if (lights.size() == 1) return false;
         lights.erase(lights.begin()+selected);
