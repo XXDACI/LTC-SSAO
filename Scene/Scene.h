@@ -8,6 +8,7 @@
 #include <vector>
 
 struct PostSettings {
+    bool operator==(const PostSettings&) const = default;
     enum class Tone { Reinhard, AcesFit, Linear };
     static constexpr const char* Keys[] = { "reinhard", "aces", "linear" };
     static constexpr float MinEV = -5, MaxEV = 5;
@@ -18,6 +19,7 @@ struct PostSettings {
 
 // Phase 19: one depth map per shadow point on the area light.
 struct ShadowSettings {
+    bool operator==(const ShadowSettings&) const = default;
     static constexpr float MaxBias = 10;
     bool enabled = true;
     float bias = 2; // In shadow map texels, so it follows the model size.
@@ -28,6 +30,7 @@ struct ShadowSettings {
 
 // Ambient light that shapes on the screen keep away. Needs the deferred path.
 struct OcclusionSettings {
+    bool operator==(const OcclusionSettings&) const = default;
     static constexpr float MinRadius = .1f, MaxRadius = 2, MaxStrength = 4;
     bool enabled = true;
     float radius = .5f; // How far to look, at model scale 1. A quarter of the longest side of the model.

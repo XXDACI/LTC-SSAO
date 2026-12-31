@@ -133,6 +133,7 @@
     <ClCompile Include="Scene\Material.cpp" />
     <ClInclude Include="Scene\Material.h" />
     <ClInclude Include="Scene\Scene.h" />
+    <ClInclude Include="Scene\SceneHistory.h" />
     <None Include="Shaders\Post\display.vert" />
     <None Include="Shaders\Post\display.frag" />
     <None Include="Shaders\LTC\area.frag" />

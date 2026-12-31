@@ -13,6 +13,7 @@ struct FloorImage {
 };
 
 struct FloorMap {
+    bool operator==(const FloorMap&) const = default; // Compares the image pointer, not its pixels.
     std::filesystem::path path;
     std::shared_ptr<const FloorImage> image;
     bool enabled = true;
@@ -20,6 +21,7 @@ struct FloorMap {
 
 class Material {
 public:
+    bool operator==(const Material&) const = default;
     enum Slot { Base, Normal, Rough, Metal, AO, Height, Count };
     static constexpr const char* Keys[] = {"base","normal","roughness","metallic","ao","height"};
     static constexpr const char* Labels[] = {"Base color","Normal","Roughness","Metallic","AO","Height"};

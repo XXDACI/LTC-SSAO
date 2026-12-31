@@ -2,6 +2,7 @@
 #include "Model/Model.h"
 #include "Graphics/ViewportTarget.h"
 #include "Input/InputManager.h"
+#include "Scene/SceneHistory.h"
 #include "Debug/ControlPanel.h"
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -2192,7 +2193,7 @@ void CheckPanel()
     auto toggleFromMenu = [&](bool returning, bool dither = false) {
         auto* bar = ImGui::FindWindowByName("##MainMenuBar");
         Require(bar && bar->Active, "missing main menu");
-        move(66, bar->Pos.y + bar->Size.y * 0.5f);
+        move(108, bar->Pos.y + bar->Size.y * 0.5f);
         press(true);
         press(false);
         frame();
@@ -2224,7 +2225,7 @@ void CheckPanel()
     toggleFromMenu(false, true);
     Require(scene.post.dithering, "enable dither in viewport only");
     checkFocus();
-    move(66, 10);
+    move(108, 10);
     right(true);
     Require(!input.Flying(), "menu started camera");
     right(false);
@@ -2753,6 +2754,166 @@ void CheckLightHandles()
     p = grab(at,ImGuizmo::MT_MOVE_Y); move(plus(p,0,-20)); paint(); button(false);
     Require(scene.modelPosition.y > place.y && same(scene.lights[1],lifted), "the model moves, not the light");
     std::cout << "Light picking and handles passed." << std::endl;
+
+    // Undo and redo with the keys. One drag is one step, however long it takes.
+    auto chord = [&](ImGuiKey key) {
+        io.AddKeyEvent(ImGuiMod_Ctrl,true); io.AddKeyEvent(key,true); paint();
+        io.AddKeyEvent(key,false); io.AddKeyEvent(ImGuiMod_Ctrl,false); paint();
+    };
+    auto undo = [&] { chord(ImGuiKey_Z); };
+    auto redo = [&] { chord(ImGuiKey_Y); };
+    const auto raised = scene.modelPosition;
+    const auto view = camera.Position();
+    undo();
+    Require(scene.modelPosition == place && same(scene.lights[1],lifted), "undo the model drag");
+    undo();
+    Require(same(scene.lights[1],lamp) && scene.selected == 1, "undo the light drag");
+    redo(); redo(); redo();
+    Require(scene.modelPosition == raised && same(scene.lights[1],lifted), "redo both drags");
+    Require(camera.Position() == view, "undo moved the camera");
+    camera.SetOrbit(camera.Yaw(),30,10); // From above, so that no ring is edge-on.
+    // Every tool, several mouse moves, then one step back.
+    for (auto [key,type] : {std::pair{ImGuiKey_W,ImGuizmo::MT_MOVE_Y}, std::pair{ImGuiKey_E,ImGuizmo::MT_ROTATE_Y},
+                            std::pair{ImGuiKey_R,ImGuizmo::MT_SCALE_Y}}) {
+        for (bool light : {true,false}) {
+            at = screen(light ? scene.lights[1].Center() : scene.ModelPose().center);
+            tap(ImGuiKey_W); click(at); tap(key);
+            const auto old = scene;
+            p = grab(at,type);
+            for (int i=1; i<=5; ++i) {
+                move(plus(p,4.f*i,-4.f*i));
+                if (i == 3) { undo(); Require(panel.EditingTransform(), "undo during a drag"); }
+            }
+            button(false);
+            const auto now = scene;
+            Require(!same(now.lights[1],old.lights[1]) || !(now.modelPosition == old.modelPosition) ||
+                    now.modelRotation.y != old.modelRotation.y || now.modelScale != old.modelScale, "nothing dragged");
+            undo();
+            Require(same(scene.lights[1],old.lights[1]) && scene.modelPosition == old.modelPosition &&
+                    scene.modelRotation == old.modelRotation && scene.modelScale == old.modelScale, "one drag, one step");
+            redo();
+            Require(same(scene.lights[1],now.lights[1]) && scene.modelPosition == now.modelPosition &&
+                    scene.modelRotation == now.modelRotation && scene.modelScale == now.modelScale, "redo a drag");
+        }
+    }
+    // Escape leaves no step behind.
+    at = screen(scene.lights[1].Center());
+    tap(ImGuiKey_W); click(at);
+    const auto kept = scene.lights[1];
+    p = grab(at,ImGuizmo::MT_MOVE_Y); move(plus(p,0,-20)); tap(ImGuiKey_Escape); button(false);
+    Require(same(scene.lights[1],kept), "cancel before undo");
+    const float tall = scene.modelScale;
+    undo();
+    Require(scene.modelScale < tall && same(scene.lights[1],kept), "a cancelled drag is not a step");
+    redo();
+    // Commands, presets and whole scenes. The picture comes back too.
+    paint(2);
+    auto viewport = [&] { renderer.Render(scene,camera,960,540); return ReadFrame(); };
+    const auto full = scene;
+    for (const char* cmd : {"light.remove","light.add","light.duplicate","light.preset orange-blue","model.clear",
+                            "model.load Assets/Models/Torus.obj","material.demo","light.intensity 1.5","shadow.bias 7","reset"}) {
+        scene.selected = 1;
+        paint();
+        run(cmd);
+        paint();
+        undo();
+        Require(scene.lights == full.lights && scene.selected == 1 && scene.model == full.model &&
+                scene.floor == full.floor && scene.modelPosition == full.modelPosition &&
+                scene.shadow == full.shadow && scene.post == full.post, cmd);
+    }
+    camera.SetOrbit(-114,14,9);
+    const auto pictureA = viewport();
+    run("light.remove"); paint(); undo();
+    Require(viewport() == pictureA, "picture after undo");
+    // The Edit menu, and a held arrow key.
+    run("light.intensity 2"); paint();
+    auto menu = [&](float row) {
+        click({66,10});
+        const auto& open = ImGui::GetCurrentContext()->OpenPopupStack;
+        Require(open.Size == 1 && open[0].Window, "Edit menu");
+        const auto from = open[0].Window->Pos;
+        click({from.x+35,from.y+ImGui::GetStyle().WindowPadding.y+(row+.5f)*ImGui::GetTextLineHeightWithSpacing()});
+    };
+    menu(0);
+    Require(scene.lights == full.lights, "Edit > Undo");
+    menu(1);
+    Require(scene.Light().Intensity() == 2, "Edit > Redo");
+    const float width = scene.Light().Width();
+    io.AddKeyEvent(ImGuiKey_RightArrow,true);
+    for (int i=0; i<5; ++i) { input.SpecialKey(GLUT_KEY_RIGHT); paint(); }
+    io.AddKeyEvent(ImGuiKey_RightArrow,false); paint();
+    Require(scene.Light().Width() > width+.4f, "arrow key");
+    undo();
+    Require(scene.Light().Width() == width, "a held key is one step");
+    // Dragging a slider is one step. Typing in the command box keeps Ctrl+Z for the text.
+    auto* controls = ImGui::FindWindowByName("Control Panel");
+    ImGui::SetScrollY(controls,0); paint(2);
+    const auto slider = ImHashStr("Intensity",0,controls->ID);
+    float row = 0;
+    for (float y=controls->InnerRect.Min.y; y<controls->InnerRect.Max.y && !row; y+=5) {
+        move({80,y});
+        if (ImGui::GetCurrentContext()->HoveredId == slider) row = y+4;
+    }
+    Require(row > 0, "intensity slider");
+    move({60,row}); button(true); for (float x=60; x<150; x+=15) move({x,row}); button(false); paint();
+    Require(scene.Light().Intensity() > 3, "drag the slider");
+    undo();
+    Require(scene.Light().Intensity() == 2, "a slider drag is one step");
+    redo();
+    const auto* log = ImGui::FindWindowByName("Debug Log");
+    click({log->Pos.x+60,log->InnerRect.Max.y-18});
+    Require(io.WantTextInput, "command box");
+    const auto typed = scene.Light().Intensity();
+    for (const char* cmd : {"light.intensity 4","light.intensity 5"}) {
+        io.AddInputCharactersUTF8(cmd); paint(2); tap(ImGuiKey_Enter); paint();
+    }
+    Require(scene.Light().Intensity() == 5, "typed commands");
+    undo();
+    Require(scene.Light().Intensity() == 5, "undo while typing");
+    click(screen({0,8,-4}));
+    undo();
+    Require(scene.Light().Intensity() == 4, "typed commands are separate steps");
+    undo();
+    Require(scene.Light().Intensity() == typed, "undo both commands");
+    std::cout << "Undo and redo passed." << std::endl;
+}
+
+// The history itself, without a window.
+void CheckHistory()
+{
+    Scene scene;
+    SceneHistory history;
+    Require(!history.Undo(scene) && !history.Redo(scene) && !history.CanUndo(), "empty history");
+    for (int i=0; i<250; ++i) { scene.Light().SetIntensity(i*.01f); history.Record(scene); history.Record(scene); }
+    int steps = 0;
+    while (history.Undo(scene)) ++steps;
+    Require(steps == SceneHistory::MaxSteps && std::abs(scene.Light().Intensity()-1.49f) < 1e-4f, "history limit");
+    while (history.Redo(scene)) --steps;
+    Require(steps == 0 && std::abs(scene.Light().Intensity()-2.49f) < 1e-4f, "redo everything");
+    history.Undo(scene);
+    scene.floor.ambient = .5f;
+    history.Record(scene);
+    Require(!history.CanRedo() && !history.Redo(scene), "a new change drops the redo steps");
+    // Views, the picked light and a swinging light are not steps.
+    scene.AddLight();
+    scene.Light().SetSweeping(true);
+    history.Record(scene);
+    scene.deferred = false;
+    scene.showOcclusion = true;
+    scene.selected = 0;
+    scene.lights[1].Advance(1);
+    history.Record(scene);
+    const double phase = scene.lights[1].Phase();
+    scene.lights[0].SetIntensity(7);
+    history.Record(scene);
+    scene.lights[1].Advance(1);
+    const double later = scene.lights[1].Phase();
+    Require(later > phase && history.Undo(scene), "undo beside a swinging light");
+    Require(scene.lights[0].Intensity() != 7 && scene.lights[1].Phase() == later && scene.selected == 0 &&
+            !scene.deferred && scene.showOcclusion && scene.lights.size() == 2, "undo keeps the view and the swing");
+    history.Undo(scene);
+    Require(scene.lights.size() == 1 && scene.selected == 0 && scene.floor.ambient == .5f, "undo a new light");
+    std::cout << "Scene history passed." << std::endl;
 }
 
 // Titles move by dragging, fold by clicking, and never change a value on the way.
@@ -2909,7 +3070,7 @@ void CheckPanelOrder()
                          "Floor=Surface relief|Texture maps\n") != std::string::npos, "damaged order");
     // View > Reset panel order.
     start(whole);
-    move(66, 10);
+    move(108, 10);
     press(true);
     press(false);
     frames(1);
@@ -3391,6 +3552,7 @@ int main(int argc, char** argv)
         CheckOcclusion();
         CheckPostProcessing();
         CheckPanel();
+        CheckHistory();
         CheckLightHandles();
         CheckPanelOrder();
         std::cout << "Controls and frame checks passed." << std::endl;

@@ -569,6 +569,30 @@ void ControlPanel::Presets(Scene& scene, Camera& camera)
     if (!status_.empty()) ImGui::TextWrapped("%s", status_.c_str());
 }
 
+void ControlPanel::Undo(Scene& scene, bool redo)
+{
+    if (redo) history_.Redo(scene);
+    else history_.Undo(scene);
+}
+
+void ControlPanel::UndoKeys(Scene& scene, const InputManager& input)
+{
+    // A text field has an undo of its own. A drag must end first.
+    if (ImGui::GetIO().WantTextInput || ImGui::IsAnyItemActive() || gizmo_.Dragging() || input.Flying()) return;
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Z)) Undo(scene,false);
+    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_Y)) Undo(scene,true);
+}
+
+// One step per drag, click, command or key press, however many frames it takes.
+void ControlPanel::RecordStep(const Scene& scene)
+{
+    if (gizmo_.Dragging() || (ImGui::IsAnyItemActive() && !typingCommand_)) return;
+    for (auto key : {ImGuiKey_LeftArrow, ImGuiKey_RightArrow, ImGuiKey_UpArrow, ImGuiKey_DownArrow,
+                     ImGuiKey_PageUp, ImGuiKey_PageDown, ImGuiKey_LeftBracket, ImGuiKey_RightBracket})
+        if (ImGui::IsKeyDown(key)) return;
+    history_.Record(scene);
+}
+
 void ControlPanel::Layout(Scene& scene, Camera& camera)
 {
     if (ImGui::BeginMainMenuBar()) {
@@ -591,6 +615,11 @@ void ControlPanel::Layout(Scene& scene, Camera& camera)
                 Append(commands_.Execute("model.view",camera,scene));
             if (ImGui::MenuItem("Reset all", "Ctrl+Shift+R")) Append(commands_.Execute("reset", camera, scene));
             if (ImGui::MenuItem("Exit", "Esc")) commands_.Execute("quit", camera, scene);
+            ImGui::EndMenu();
+        }
+        if (ImGui::BeginMenu("Edit")) {
+            if (ImGui::MenuItem("Undo", "Ctrl+Z", false, history_.CanUndo())) Undo(scene,false);
+            if (ImGui::MenuItem("Redo", "Ctrl+Y", false, history_.CanRedo())) Undo(scene,true);
             ImGui::EndMenu();
         }
         if (ImGui::BeginMenu("View")) {
@@ -808,6 +837,7 @@ void ControlPanel::Append(const std::string& message)
 
 void ControlPanel::LogWindow(Scene& scene, Camera& camera)
 {
+    typingCommand_ = false;
     if (ImGui::Begin(logTitle)) {
         const float footer = ImGui::GetFrameHeightWithSpacing();
         if (ImGui::BeginChild("Messages", {0,-footer})) {
@@ -825,6 +855,7 @@ void ControlPanel::LogWindow(Scene& scene, Camera& camera)
         ImGui::SetNextItemWidth(-Ui(121));
         const bool enter = ImGui::InputTextWithHint("##command", "Enter a command, e.g. light.width 4",
             command_, sizeof(command_), ImGuiInputTextFlags_EnterReturnsTrue);
+        typingCommand_ = ImGui::IsItemActive();
         if (enter) ImGui::SetKeyboardFocusHere(-1);
         ImGui::SameLine();
         const bool run = ImGui::Button("Run", {Ui(48),0});
@@ -997,6 +1028,7 @@ void ControlPanel::DrawFrame(Renderer& renderer, Scene& scene, Camera& camera,
     lastFrame_ = now;
     ImGui::GetIO().DisplaySize = {float(width), float(height)};
     ImGui::NewFrame();
+    UndoKeys(scene, input);
     Layout(scene, camera);
     ImGuizmo::BeginFrame();
     if (!focused_) {
@@ -1004,6 +1036,7 @@ void ControlPanel::DrawFrame(Renderer& renderer, Scene& scene, Camera& camera,
         LogWindow(scene, camera);
     }
     DrawViewport(renderer, scene, camera, input);
+    RecordStep(scene);
     ImGui::Render();
     glViewport(0, 0, width, height);
     glClearColor(0.05f, 0.06f, 0.07f, 1);

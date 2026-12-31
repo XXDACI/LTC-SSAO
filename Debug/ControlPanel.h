@@ -3,6 +3,7 @@
 #include "PanelOrder.h"
 #include "TransformGizmo.h"
 #include "Graphics/ViewportTarget.h"
+#include "Scene/SceneHistory.h"
 #include "Input/RawMouse.h"
 #include <chrono>
 #include <array>
@@ -40,6 +41,9 @@ private:
     void Append(const std::string& message);
     void LogWindow(Scene& scene, Camera& camera);
     void Layout(Scene& scene, Camera& camera);
+    void Undo(Scene& scene, bool redo);
+    void UndoKeys(Scene& scene, const InputManager& input);
+    void RecordStep(const Scene& scene);
     void DrawViewport(Renderer& renderer, Scene& scene, Camera& camera, InputManager& input);
 
     float uiScale_ = 0;
@@ -70,4 +74,6 @@ private:
     CommandParser commands_;
     PanelOrder order_;
     TransformGizmo gizmo_;
+    SceneHistory history_;
+    bool typingCommand_ = false;
 };

@@ -16,7 +16,7 @@
 | 9.1 | [模型初始落点、独立取景与相机默认速度](#phase-91) | 已完成 |
 | 10 | 模型管理界面，选择、替换、清除 | 已有，11.1 复测通过 |
 | 11 | 模型变换，支持位置调整与替换后复位 | 已有，11.1 复测通过 |
-| 11.1 | [视口 Transform Gizmo](#phase-111) | 八项已完成，六项可选功能不做 |
+| 11.1 | [视口 Transform Gizmo](#phase-111) | 九项已完成，五项可选功能不做 |
 | 12 | [G-Buffer 与延迟渲染](#phase-12) | 已完成 |
 | 13 | [SSAO](#phase-13) | 已完成 |
 | 14 | [SSAO 与 LTC 集成](#phase-14)，模型加载后自动参与 SSAO | 已完成 |
@@ -80,13 +80,14 @@
 - [x] 11.1.7 W/E/R、Space、F、Esc 和右键飞行隔离，Ctrl + Shift + R 全部重置。
 - [x] 11.1.8 面板数值双向同步。[操作指南](README.md#phase-111--在视口里摆放模型) · [实测图](Docs/Phase11.1/modes.png)
 
-以下六项不做（2026-12-30 由用户决定）。编号保持不变，Phase 11 到此收尾。
+- [x] 11.1.13 Undo / Redo，Ctrl + Z 和 Ctrl + Y，菜单 Edit。[操作指南](README.md#撤销和重做) · [实测图](Docs/Phase11.1/undo.jpg)
+
+以下五项不做（2026-12-30 由用户决定）。编号保持不变，Phase 11 到此收尾。
 
 - 11.1.9 World / Local 切换（不做）
 - 11.1.10 Snapping（不做）
 - 11.1.11 Ground Lock（不做）
 - 11.1.12 Selection Outline（不做）
-- 11.1.13 Undo / Redo（不做）
 - 11.1.14 隐藏操作工具的展示模式（不做）
 
 ## Phase 12

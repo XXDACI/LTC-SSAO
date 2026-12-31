@@ -9,6 +9,16 @@
 #include <Windows.h>
 
 namespace {
+// With Ctrl held, freeglut delivers some letters as control codes, which ImGui does not know.
+bool ControlLetter(unsigned char key, bool down)
+{
+    if (down && !(glutGetModifiers() & GLUT_ACTIVE_CTRL)) return false;
+    const auto letter = key == 22 ? ImGuiKey_V : key == 25 ? ImGuiKey_Y : key == 26 ? ImGuiKey_Z : ImGuiKey_None;
+    if (letter == ImGuiKey_None) return false;
+    ImGui::GetIO().AddKeyEvent(letter, down);
+    return true;
+}
+
 void EnableConsole()
 {
     const HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
@@ -88,12 +98,8 @@ void Application::RegisterCallbacks()
     });
     glutKeyboardFunc([](unsigned char key, int x, int y) {
         ImGui_ImplGLUT_KeyboardFunc(key, x, y);
-        // freeglut may deliver Ctrl+V as ASCII SYN. Preserve ImGui clipboard
-        // paste for UTF-8 model paths without forwarding the key to the scene.
-        if (key == 22 && (glutGetModifiers() & GLUT_ACTIVE_CTRL)) {
-            ImGui::GetIO().AddKeyEvent(ImGuiKey_V, true);
-            return;
-        }
+        // Paste, undo and redo belong to the panel. The scene must not see them.
+        if (ControlLetter(key, true)) return;
         if (ImGui::GetIO().WantCaptureKeyboard || ImGui::IsAnyItemActive()) return;
         if (key == 27) {
             if (Current().panel_->EditingTransform() || Current().input_.Flying()) return;
@@ -107,7 +113,7 @@ void Application::RegisterCallbacks()
     });
     glutKeyboardUpFunc([](unsigned char key, int x, int y) {
         ImGui_ImplGLUT_KeyboardUpFunc(key, x, y);
-        if (key == 22) ImGui::GetIO().AddKeyEvent(ImGuiKey_V, false);
+        ControlLetter(key, false);
     });
     glutSpecialFunc([](int key, int x, int y) {
         ImGui_ImplGLUT_SpecialFunc(key, x, y);

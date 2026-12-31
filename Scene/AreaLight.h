@@ -6,6 +6,7 @@
 
 class AreaLight {
 public:
+    bool operator==(const AreaLight&) const = default;
     static constexpr float MinSize = 0.2f, MaxSize = 10.0f, MaxIntensity = 10.0f;
     // The demonstration moves one emitter on a fixed horizontal track.
     static constexpr double SweepSeconds = 8.0;
@@ -20,6 +21,7 @@ public:
     void SetSweeping(bool play) { sweeping_ = play; }
     double Phase() const { return phase_; }
     void Seek(double phase);
+    void CopyPhase(const AreaLight& other) { phase_ = other.phase_; }
     void Advance(double seconds);
     cy::Vec3f Center() const;
 
