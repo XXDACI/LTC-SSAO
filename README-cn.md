@@ -315,7 +315,7 @@ z = \frac{n f}{f - d\,(f - n)}
 \text{color} = \sum_{\text{lights}} \text{direct} + k_D \cdot \text{ambient} \cdot \text{AO}_{\text{map}} \cdot \text{openness}^{\,\text{strength}}
 ```
 
-环境光是 **5. Floor Material → Ambient**，默认 0.02。拖到 0.1，SSAO 看得最清楚。
+环境光是 **2. Area Light → Ambient**，默认 0.02。拖到 0.1，SSAO 看得最清楚。
 
 ### 调整 SSAO
 

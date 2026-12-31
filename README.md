@@ -333,7 +333,7 @@ Only ambient light gets darker. Direct light, reflections and shadows stay the s
 \text{color} = \sum_{\text{lights}} \text{direct} + k_D \cdot \text{ambient} \cdot \text{AO}_{\text{map}} \cdot \text{openness}^{\,\text{strength}}
 ```
 
-Ambient light is **Floor Material → Ambient**, 0.02 by default. Set it to 0.1 to see SSAO most clearly.
+Ambient light is **Area Light → Ambient**, 0.02 by default. Set it to 0.1 to see SSAO most clearly.
 
 ### SSAO settings
 

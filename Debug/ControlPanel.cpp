@@ -222,8 +222,19 @@ bool LightList(Scene& scene, LightRename& rename)
     return picked;
 }
 
+void AmbientControl(Material& floor)
+{
+    ImGui::SliderFloat("Ambient",&floor.ambient,0,1,"%.3f",ImGuiSliderFlags_AlwaysClamp);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Diffuse ambient fill for the floor and the model. AO affects only this term.\nThe legacy floor takes none.");
+}
+
+// The light from everywhere first, then the lights that LTC computes.
 bool LightControls(Scene& scene, const Camera& camera, LightRename& rename)
 {
+    ImGui::SeparatorText("Ambient light");
+    AmbientControl(scene.floor);
+    ImGui::SeparatorText("LTC area lights");
     const bool picked=LightList(scene,rename);
     for (int i=0; i<int(std::size(Scene::PairNames)); ++i) {
         if (i) ImGui::SameLine();
@@ -321,7 +332,7 @@ void OcclusionControls(OcclusionSettings& ssao, bool deferred)
         ImGui::SetTooltip("How far to look for things in the way. Follows the model scale.\n0.5 is a quarter of the longest side of the model.");
     Slider("Strength", ssao.strength, 0, OcclusionSettings::MaxStrength);
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-        ImGui::SetTooltip("0: no effect. 1: as counted. More: darker, but open places stay as they are.\nRaise Ambient in Floor Material to see more of it.");
+        ImGui::SetTooltip("0: no effect. 1: as counted. More: darker, but open places stay as they are.\nRaise Ambient in Area Light to see more of it.");
     ImGui::EndDisabled();
     ImGui::EndDisabled();
     if (ImGui::Button("Reset SSAO")) ssao = {};
@@ -412,16 +423,10 @@ void MapControls(Material& floor, std::string& status)
     }
 }
 
-void AmbientControl(Material& floor)
-{
-    ImGui::SliderFloat("Ambient",&floor.ambient,0,1,"%.3f",ImGuiSliderFlags_AlwaysClamp);
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Diffuse ambient fill for the floor and the model. AO affects only this term.\nThe legacy floor takes none.");
-}
-
 std::string MaterialControls(Material& floor, PanelOrder& order)
 {
     std::string status;
+    const float ambient = floor.ambient; // Set in Area Light, so another floor must not change it.
     const char* label = "Custom";
     for (const auto& p : Material::Presets()) if (floor.preset==p.key) label = p.label;
     if (ImGui::BeginCombo("Surface",label)) {
@@ -429,6 +434,7 @@ std::string MaterialControls(Material& floor, PanelOrder& order)
             if (ImGui::Selectable(p.label,floor.preset==p.key)) {
                 try {
                     floor.Select(p.key);
+                    floor.ambient = ambient;
                     status = std::string("[MATERIAL] ")+p.label;
                 } catch (const std::exception& e) { status = std::string("[ERROR] ")+e.what(); }
             }
@@ -441,7 +447,6 @@ std::string MaterialControls(Material& floor, PanelOrder& order)
     if (floor.legacy) {
         ImGui::ColorEdit3("Diffuse",&floor.diffuse.x,ImGuiColorEditFlags_NoOptions);
         ImGui::ColorEdit3("Specular",&floor.specular.x,ImGuiColorEditFlags_NoOptions);
-        AmbientControl(floor);
         if (ImGui::Button("Switch to PBR")) { floor.legacy=false; floor.preset="custom"; }
     } else {
         ImGui::ColorEdit3("Base color",&floor.base.x,ImGuiColorEditFlags_NoOptions);
@@ -463,7 +468,6 @@ std::string MaterialControls(Material& floor, PanelOrder& order)
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("Separate Fresnel lobe for finite lights + normal-map specular filtering.");
         ImGui::EndDisabled();
-        AmbientControl(floor);
         for (int i=0; i<int(order[PanelOrder::Floor].size()); ++i) {
             const auto name = order[PanelOrder::Floor][i];
             ImGui::SeparatorText(name.c_str());
@@ -476,7 +480,10 @@ std::string MaterialControls(Material& floor, PanelOrder& order)
             for (int i=0;i<Material::Count;++i) floor.Clear(i);
         ImGui::SameLine();
     }
-    if (ImGui::Button("Reset material")) floor.ResetParameters();
+    if (ImGui::Button("Reset material")) {
+        floor.ResetParameters();
+        floor.ambient = ambient;
+    }
     return status;
 }
 

@@ -2002,6 +2002,17 @@ void CheckPanel()
     drag(22,258,22,258);
     drag(120,258,120,258);
     const float step=ImGui::GetFrameHeightWithSpacing();
+    const float gap=ImGui::GetStyle().ItemSpacing.y;
+    const auto scrollTo=[&](float y) {
+        ImGui::SetScrollY(controls,y);
+        for (int i=0;i<3;++i) frame();
+    };
+    // Ambient is the first slider of the section, below its own title.
+    const float title=ImGui::GetTextLineHeightWithSpacing()+2*ImGui::GetStyle().SeparatorTextPadding.y, lead=step+2*title;
+    drag(60,365+title,145,365+title);
+    Require(scene.floor.ambient>.4f && scene.lights==Scene{}.lights,"ambient slider above the lights");
+    scene.floor.ambient=.02f;
+    scrollTo(lead);
     // The list: one row per light, a row of buttons and a row of ready-made pairs.
     const float listY=365, listHeight=3*step;
     const auto click=[&](float x, float y) { drag(x,y,x,y); };
@@ -2058,14 +2069,9 @@ void CheckPanel()
     drag(60,635+rows,60,635+rows);
     Require(scene.Light().yaw==0,"reset rotation");
     // Scroll past the open shadow and SSAO groups: header, two titles, checkboxes, sliders and buttons.
-    const float gap=ImGui::GetStyle().ItemSpacing.y;
-    const auto scrollTo=[&](float y) {
-        ImGui::SetScrollY(controls,y);
-        for (int i=0;i<3;++i) frame();
-    };
     // Model sits above the floor. Folded, it takes one header.
     controls->StateStorage.SetInt(controls->GetID("###Model"),0);
-    scrollTo(9*step+gap+2*(ImGui::GetTextLineHeightWithSpacing()+gap)+extra);
+    scrollTo(9*step+gap+2*title+lead+extra);
     drag(60,609+4*step+rows-extra,167,609+4*step+rows-extra);
     Require(scene.floor.Roughness()>.65f,"floor roughness slider");
     scrollTo(0);
@@ -2090,15 +2096,17 @@ void CheckPanel()
     Require(!scene.floor.fresnel,"Fresnel panel off");
     drag(22,fresnelY,22,fresnelY);
     Require(scene.floor.fresnel,"Fresnel panel on");
-    const float reliefY=376+3*step+2*gap+hintHeight;
+    const float reliefY=376+2*step+2*gap+hintHeight;
     drag(102,reliefY,102,reliefY);
     Require(!scene.floor.pom,"POM toggle");
     drag(22,reliefY,22,reliefY);
     Require(!scene.floor.maps[Material::Normal].enabled,"normal toggle");
     const auto stoneBase=scene.floor.maps[Material::Base].image;
+    scene.floor.ambient=.07f;
     scrollTo(100);
-    drag(165,686+2*(step+gap),165,686+2*(step+gap)); // Reset material
+    drag(165,686+step+2*gap,165,686+step+2*gap); // Reset material
     scrollTo(0);
+    Require(scene.floor.ambient==.07f,"a floor reset keeps the ambient light");
     Require(scene.floor.preset=="stone" && scene.floor.maps[Material::Base].image==stoneBase &&
             scene.floor.maps[Material::Normal].enabled && scene.floor.pom &&
             scene.floor.Roughness()==.36f, "panel reset must keep the selected stone");
@@ -2111,7 +2119,7 @@ void CheckPanel()
     for (int i=0;i<4;++i) frame();
     Require(scene.Light().shape==AreaLight::Shape::Star && scene.floor.preset=="polished","star demo menu");
     capture("star-panel.rgba");
-    drag(60,209+listHeight,145,209+listHeight);
+    drag(60,209+lead+listHeight,145,209+lead+listHeight);
     Require(scene.Light().innerRatio>.5f && scene.Light().Radius()==1.5f,"star inner radius slider");
     scene = {};
     camera = {};
