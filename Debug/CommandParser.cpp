@@ -36,6 +36,8 @@ constexpr Command commands[] = {
     {"shadow.info"}, {"shadow.reset"}, {"shadow.enabled", "[on|off]", 1}, {"shadow.bias", "[0..10]", 1},
     {"ssao.info"}, {"ssao.reset"}, {"ssao.enabled", "[on|off]", 1},
     {"ssao.radius", "[0.1..2]", 1}, {"ssao.strength", "[0..4]", 1},
+    {"light.list"}, {"light.add"}, {"light.remove"}, {"light.select", "[1..4]", 1},
+    {"light.enabled", "[on|off]", 1}, {"light.position", "[x y z]", 3},
     {"light.info"}, {"light.reset"}, {"light.demo"},
     {"light.shape","[rectangle|disk|ellipse|triangle|polygon|star]",1},
     {"light.radius","[0.1..5]",1}, {"light.inner","[star inner radius]",1},
@@ -82,6 +84,13 @@ float Number(const std::string& text, float low, float high)
     if (result.ec != std::errc{} || result.ptr != end || !std::isfinite(value))
         throw std::invalid_argument("Expected a finite number.");
     return Checked(value, low, high);
+}
+
+int Whole(const std::string& text, int low, int high)
+{
+    const float value = Number(text, float(low), float(high));
+    if (value != std::floor(value)) throw std::invalid_argument("Expected a whole number.");
+    return int(value);
 }
 
 PostSettings::Tone ParseTone(const std::string& key)
@@ -164,13 +173,85 @@ std::string ReadFloor(std::istream& file, Material& m)
     return warnings;
 }
 
+void WriteShape(std::ostream& file, const AreaLight& l)
+{
+    file << AreaLight::Keys[int(l.shape)] << ' ' << l.sides << ' ' << l.innerRatio << ' '
+         << l.yaw << ' ' << l.pitch << ' ' << l.roll << '\n';
+}
+
+void ReadShape(std::istream& file, AreaLight& l)
+{
+    std::string key;
+    if (!(file >> key >> l.sides >> l.innerRatio >> l.yaw >> l.pitch >> l.roll)
+        || l.sides<3 || l.sides>AreaLight::MaxVertices)
+        throw std::runtime_error("Invalid light geometry.");
+    const float w=l.Width(), h=l.Height();
+    l.shape=AreaLight::ParseShape(key);
+    if (l.Radial() && w!=h) throw std::runtime_error("Invalid radial light diameter.");
+    Checked(l.innerRatio,AreaLight::MinInner,AreaLight::MaxInner);
+    for (float angle : {l.yaw,l.pitch,l.roll}) Checked(angle,-180,180);
+}
+
+void ReadPhase(std::istream& file, AreaLight& l)
+{
+    double phase;
+    if (!(file >> phase) || !std::isfinite(phase) || phase < 0 || phase > 1)
+        throw std::runtime_error("Invalid light phase.");
+    l.Seek(phase);
+}
+
+void ReadPoints(std::istream& file, AreaLight& l)
+{
+    if (!(file >> l.shadowPoints) || l.shadowPoints < 1 || l.shadowPoints > AreaLight::MaxShadowPoints)
+        throw std::runtime_error("Invalid shadow points.");
+}
+
+// Since LTC14. The lines above it already hold the rest of the first light.
+void WriteLights(std::ostream& file, const std::vector<AreaLight>& lights)
+{
+    file << lights.size() << '\n';
+    for (const auto& l : lights) {
+        file << l.enabled << ' ' << l.position.x << ' ' << l.position.y << ' ' << l.position.z << '\n';
+        if (&l == &lights.front()) continue;
+        file << l.Width() << ' ' << l.Height() << ' ' << l.Intensity() << ' ' << l.Phase() << ' '
+             << l.color.x << ' ' << l.color.y << ' ' << l.color.z << ' ' << l.shadowPoints << '\n';
+        WriteShape(file,l);
+    }
+}
+
+void ReadLights(std::istream& file, std::vector<AreaLight>& lights)
+{
+    int count;
+    if (!(file >> count) || count < 1 || count > Scene::MaxLights)
+        throw std::runtime_error("Invalid number of lights.");
+    lights.resize(count);
+    for (auto& l : lights) {
+        if (!(file >> l.enabled >> l.position.x >> l.position.y >> l.position.z))
+            throw std::runtime_error("Invalid light position.");
+        for (int i=0; i<3; ++i) Checked(l.position[i],-AreaLight::MaxPosition,AreaLight::MaxPosition);
+        if (&l == &lights.front()) continue;
+        float w, h, intensity;
+        if (!(file >> w >> h >> intensity)) throw std::runtime_error("Invalid light.");
+        l.SetSize(Checked(w,AreaLight::MinSize,AreaLight::MaxSize),Checked(h,AreaLight::MinSize,AreaLight::MaxSize));
+        l.SetIntensity(Checked(intensity,0,AreaLight::MaxIntensity));
+        ReadPhase(file,l);
+        for (int i=0; i<3; ++i) {
+            if (!(file >> l.color[i])) throw std::runtime_error("Invalid light color.");
+            Checked(l.color[i],0,1);
+        }
+        ReadPoints(file,l);
+        ReadShape(file,l);
+    }
+}
+
 void Save(const fs::path& path, const Camera& camera, const Scene& scene)
 {
     fs::create_directories(path.parent_path());
     std::ofstream file(path);
+    const auto& light = scene.lights.front();
     file << std::setprecision(std::numeric_limits<float>::max_digits10);
-    file << "LTC13\n" << scene.Light().Width() << ' ' << scene.Light().Height() << ' '
-         << scene.Light().Intensity() << ' ' << scene.floor.Roughness() << '\n'
+    file << "LTC14\n" << light.Width() << ' ' << light.Height() << ' '
+         << light.Intensity() << ' ' << scene.floor.Roughness() << '\n'
          << camera.Yaw() << ' ' << camera.Pitch() << ' ' << camera.Radius() << '\n'
          << camera.Position().x << ' ' << camera.Position().y << ' ' << camera.Position().z
          << ' ' << camera.Speed() << '\n'
@@ -178,18 +259,17 @@ void Save(const fs::path& path, const Camera& camera, const Scene& scene)
          << (camera.mode == Camera::Mode::Fly) << ' ' << camera.smoothing << ' ' << camera.invertY << '\n';
     // Snapshots always reload paused at the exact point of capture.
     file << std::setprecision(std::numeric_limits<double>::max_digits10)
-         << scene.Light().Phase() << '\n';
-    for (const auto& rgb : {scene.Light().color, scene.floor.diffuse, scene.floor.specular})
+         << light.Phase() << '\n';
+    for (const auto& rgb : {light.color, scene.floor.diffuse, scene.floor.specular})
         file << rgb.x << ' ' << rgb.y << ' ' << rgb.z << '\n';
     WriteFloor(file,scene.floor);
     file << scene.floor.fresnel << '\n' << scene.floor.refine << '\n' << scene.floor.albedoGain << '\n';
-    const auto& l=scene.Light();
-    file << AreaLight::Keys[int(l.shape)] << ' ' << l.sides << ' ' << l.innerRatio << ' '
-         << l.yaw << ' ' << l.pitch << ' ' << l.roll << '\n';
+    WriteShape(file,light);
     file << scene.post.exposure << ' ' << PostSettings::Keys[int(scene.post.tone)]
          << ' ' << scene.post.dithering << '\n';
-    file << scene.shadow.enabled << ' ' << scene.shadow.bias << ' ' << scene.Light().shadowPoints << '\n';
+    file << scene.shadow.enabled << ' ' << scene.shadow.bias << ' ' << light.shadowPoints << '\n';
     file << scene.ssao.enabled << ' ' << scene.ssao.radius << ' ' << scene.ssao.strength << '\n';
+    WriteLights(file,scene.lights);
     file.close();
     if (!file) throw std::runtime_error("Could not write preset.");
 }
@@ -201,7 +281,7 @@ std::string Load(const fs::path& path, Camera& camera, Scene& scene)
     std::string tag;
     float w, h, intensity, roughness, yaw, pitch, radius;
     if (!(file >> tag >> w >> h >> intensity >> roughness >> yaw >> pitch >> radius)
-        || (tag != "LTC1" && tag != "LTC2" && tag != "LTC3" && tag != "LTC4" && tag != "LTC5" && tag != "LTC6" && tag != "LTC7" && tag != "LTC8" && tag != "LTC9" && tag != "LTC10" && tag != "LTC11" && tag != "LTC12" && tag != "LTC13"))
+        || (tag != "LTC1" && tag != "LTC2" && tag != "LTC3" && tag != "LTC4" && tag != "LTC5" && tag != "LTC6" && tag != "LTC7" && tag != "LTC8" && tag != "LTC9" && tag != "LTC10" && tag != "LTC11" && tag != "LTC12" && tag != "LTC13" && tag != "LTC14"))
         throw std::runtime_error("Invalid preset header.");
 
     Camera view;
@@ -216,7 +296,8 @@ std::string Load(const fs::path& path, Camera& camera, Scene& scene)
         view.SetSpeed(Checked(speed, Camera::MinSpeed, Camera::MaxSpeed));
     }
 
-    const bool hasPoints = tag=="LTC12" || tag=="LTC13";
+    const bool hasOcclusion = tag=="LTC13" || tag=="LTC14";
+    const bool hasPoints = tag=="LTC12" || hasOcclusion;
     const bool hasShadow = tag=="LTC11" || hasPoints;
     const bool hasShape = tag=="LTC9" || tag=="LTC10" || hasShadow;
     const bool hasGain = tag=="LTC8" || hasShape;
@@ -256,10 +337,7 @@ std::string Load(const fs::path& path, Camera& camera, Scene& scene)
         if (legacy && !(file >> discarded)) throw std::runtime_error("Invalid legacy color.");
     };
     if (snapshot) {
-        double phase;
-        if (!(file >> phase) || !std::isfinite(phase) || phase < 0 || phase > 1)
-            throw std::runtime_error("Invalid light phase.");
-        next.Light().Seek(phase);
+        ReadPhase(file,next.Light());
         readColor(next.Light().color, false);
     }
     readColor(next.floor.diffuse, !snapshot);
@@ -278,17 +356,7 @@ std::string Load(const fs::path& path, Camera& camera, Scene& scene)
         if (!(file >> next.floor.albedoGain)) throw std::runtime_error("Missing albedo gain.");
         Checked(next.floor.albedoGain,1,6);
     }
-    if (hasShape) {
-        std::string key;
-        auto& l=next.Light();
-        if (!(file >> key >> l.sides >> l.innerRatio >> l.yaw >> l.pitch >> l.roll)
-            || l.sides<3 || l.sides>AreaLight::MaxVertices)
-            throw std::runtime_error("Invalid light geometry.");
-        l.shape=AreaLight::ParseShape(key);
-        if (l.Radial() && w!=h) throw std::runtime_error("Invalid radial light diameter.");
-        Checked(l.innerRatio,AreaLight::MinInner,AreaLight::MaxInner);
-        for (float angle : {l.yaw,l.pitch,l.roll}) Checked(angle,-180,180);
-    }
+    if (hasShape) ReadShape(file,next.Light());
     if (tag=="LTC10" || hasShadow) {
         std::string tone;
         if (!(file >> next.post.exposure >> tone >> next.post.dithering))
@@ -298,25 +366,23 @@ std::string Load(const fs::path& path, Camera& camera, Scene& scene)
     }
     // Older files have no shadow settings. Keep the current ones.
     next.shadow = scene.shadow;
-    next.Light().shadowPoints = scene.Light().shadowPoints;
+    next.Light().shadowPoints = scene.lights.front().shadowPoints;
     if (hasShadow) {
         if (!(file >> next.shadow.enabled >> next.shadow.bias))
             throw std::runtime_error("Invalid shadow settings.");
         Checked(next.shadow.bias, 0, ShadowSettings::MaxBias);
     }
-    if (hasPoints) {
-        int& points = next.Light().shadowPoints;
-        if (!(file >> points) || points < 1 || points > AreaLight::MaxShadowPoints)
-            throw std::runtime_error("Invalid shadow points.");
-    }
+    if (hasPoints) ReadPoints(file,next.Light());
     // The same for SSAO.
     next.ssao = scene.ssao;
-    if (tag=="LTC13") {
+    if (hasOcclusion) {
         if (!(file >> next.ssao.enabled >> next.ssao.radius >> next.ssao.strength))
             throw std::runtime_error("Invalid SSAO settings.");
         Checked(next.ssao.radius, OcclusionSettings::MinRadius, OcclusionSettings::MaxRadius);
         Checked(next.ssao.strength, 0, OcclusionSettings::MaxStrength);
     }
+    // Older files hold one light.
+    if (tag=="LTC14") ReadLights(file,next.lights);
     if (!(file >> std::ws).eof()) throw std::runtime_error("Invalid preset data.");
     // Snapshots never contain the model or the render path.
     next.model = scene.model;
@@ -400,9 +466,9 @@ std::string CommandParser::Execute(const std::string& line, Camera& camera, Scen
                     fs::path(std::u8string(args[0].begin(),args[0].end()));
                 auto candidate=Model::Load(path);
                 if (demo) {
-                    light={};
-                    light.SetIntensity(6);
-                    light.Seek(.84f); // Keep the demo light off-axis from the startup view.
+                    auto& lamp=scene.OnlyLight();
+                    lamp.SetIntensity(6);
+                    lamp.Seek(.84f); // Keep the demo light off-axis from the startup view.
                     floor={};
                     floor.base={.24f,.26f,.30f};
                     floor.SetRoughness(.36f);
@@ -465,7 +531,11 @@ std::string CommandParser::Execute(const std::string& line, Camera& camera, Scen
         } else if (name == "reset") {
             camera = {};
             scene = {};
-        } else if (name == "light.reset") light = {};
+        } else if (name == "light.add") {
+            if (!scene.AddLight()) throw std::runtime_error(std::format("At most {} lights.",Scene::MaxLights));
+        } else if (name == "light.remove") {
+            if (!scene.RemoveLight()) throw std::runtime_error("The last light stays. Use light.enabled off.");
+        } else if (name == "light.reset") light = scene.FreshLight(scene.selected);
         else if (name == "light.rotation.reset") light.ResetRotation();
         else if (name == "post.reset") scene.post = {};
         else if (name == "shadow.reset") scene.shadow = {};
@@ -477,11 +547,11 @@ std::string CommandParser::Execute(const std::string& line, Camera& camera, Scen
             for (const auto& item : Material::Presets()) list += std::string(" ")+item.key;
             return list;
         } else if (name=="light.demo") {
-            light={};
-            light.SetShape(AreaLight::Shape::Star);
-            light.SetRadius(1.5f);
-            light.innerRatio=.62f/1.5f;
-            light.SetIntensity(5);
+            auto& star=scene.OnlyLight();
+            star.SetShape(AreaLight::Shape::Star);
+            star.SetRadius(1.5f);
+            star.innerRatio=.62f/1.5f;
+            star.SetIntensity(5);
             floor.Select("polished");
             floor.SetRoughness(.04f);
             camera.SetFov(60);
@@ -493,9 +563,9 @@ std::string CommandParser::Execute(const std::string& line, Camera& camera, Scen
             floor.SetRoughness(.17f);
             floor.tiling = {.65f,.65f};
             floor.normalStrength = 1.25f;
-            light = {};
-            light.SetSize(4.5f,2.5f);
-            light.SetIntensity(5);
+            auto& lamp = scene.OnlyLight();
+            lamp.SetSize(4.5f,2.5f);
+            lamp.SetIntensity(5);
             camera.SetOrbit(19,36,4);
             camera.SetPosition({1.45f,1.45f,2.2f});
             camera.SetFov(56);
@@ -537,7 +607,12 @@ std::string CommandParser::Execute(const std::string& line, Camera& camera, Scen
         else if (!args.empty()) {
             using Shape=AreaLight::Shape;
             const auto angle=[&](int i){ return Number(args[i],-180,180); };
-            if (name=="light.shape") light.SetShape(AreaLight::ParseShape(args[0]));
+            if (name=="light.select") scene.selected=Whole(args[0],1,int(scene.lights.size()))-1;
+            else if (name=="light.enabled") light.enabled=Flag(args[0]);
+            else if (name=="light.position") {
+                const auto part=[&](int i){ return Number(args[i],-AreaLight::MaxPosition,AreaLight::MaxPosition); };
+                light.position={part(0),part(1),part(2)};
+            } else if (name=="light.shape") light.SetShape(AreaLight::ParseShape(args[0]));
             else if (name=="light.rotation") {
                 const float y=angle(0), p=angle(1), r=angle(2);
                 light.yaw=y; light.pitch=p; light.roll=r;
@@ -591,11 +666,8 @@ std::string CommandParser::Execute(const std::string& line, Camera& camera, Scen
             } else if (name == "post.tone") scene.post.tone = ParseTone(args[0]);
             else if (name == "post.exposure")
                 scene.post.exposure = Number(args[0],PostSettings::MinEV,PostSettings::MaxEV);
-            else if (name == "light.points") {
-                const float points = Number(args[0], 1, AreaLight::MaxShadowPoints);
-                if (points != std::floor(points)) throw std::invalid_argument("Expected a whole number.");
-                light.shadowPoints = int(points);
-            } else if (name == "light.sweep") light.SetSweeping(Flag(args[0]));
+            else if (name == "light.points") light.shadowPoints = Whole(args[0], 1, AreaLight::MaxShadowPoints);
+            else if (name == "light.sweep") light.SetSweeping(Flag(args[0]));
             else if (name == "light.phase") light.Seek(Number(args[0], 0, 1));
             else if (name == "light.color") light.color = rgb();
             else if (name == "camera.rotation") camera.SetOrbit(yaw(), pitch(1), camera.Radius());
@@ -623,20 +695,24 @@ std::string CommandParser::Execute(const std::string& line, Camera& camera, Scen
     } catch (const std::exception& error) {
         return std::format("[ERROR] {}: {}", name, error.what());
     }
-    // Load and reset replace the lights, so look the light up again.
-    const auto& shown = scene.Light();
     const auto formatColor = [](const cy::Vec3f& c) { return std::format("({},{},{})", c.x, c.y, c.z); };
-    auto lightInfo = std::format("[LIGHT] width={} height={} intensity={} color={} sweep={} phase={:.6f} x={:.3f}",
-        shown.Width(), shown.Height(), shown.Intensity(), formatColor(shown.color),
-        shown.Sweeping() ? "on" : "off", shown.Phase(), shown.Center().x);
-    lightInfo += std::format(" shape={} yaw={} pitch={} roll={}",AreaLight::Keys[int(shown.shape)],
-                             shown.yaw,shown.pitch,shown.roll);
-    lightInfo += std::format(" points={}",shown.shadowPoints);
-    if (shown.Radial()) lightInfo+=std::format(" radius={}",shown.Radius());
-    if (shown.shape==AreaLight::Shape::Star) lightInfo+=std::format(" inner={}",shown.Radius()*shown.innerRatio);
-    if (shown.shape==AreaLight::Shape::Polygon) lightInfo+=std::format(" sides={}",shown.sides);
-    if (shown.shape==AreaLight::Shape::Ellipse)
-        lightInfo+=std::format(" radii=({},{})",shown.Radius(),shown.Height()*.5f);
+    const auto describe = [&](int index) {
+        const auto& l = scene.lights[index];
+        auto text = std::format("[LIGHT] width={} height={} intensity={} color={} sweep={} phase={:.6f} x={:.3f}",
+            l.Width(), l.Height(), l.Intensity(), formatColor(l.color),
+            l.Sweeping() ? "on" : "off", l.Phase(), l.Center().x);
+        text += std::format(" shape={} yaw={} pitch={} roll={}",AreaLight::Keys[int(l.shape)],l.yaw,l.pitch,l.roll);
+        text += std::format(" points={}",l.shadowPoints);
+        if (l.Radial()) text+=std::format(" radius={}",l.Radius());
+        if (l.shape==AreaLight::Shape::Star) text+=std::format(" inner={}",l.Radius()*l.innerRatio);
+        if (l.shape==AreaLight::Shape::Polygon) text+=std::format(" sides={}",l.sides);
+        if (l.shape==AreaLight::Shape::Ellipse) text+=std::format(" radii=({},{})",l.Radius(),l.Height()*.5f);
+        return text+std::format(" position={} enabled={} light={}/{}",formatColor(l.position),
+                                l.enabled ? "on" : "off",index+1,scene.lights.size());
+    };
+    std::string lightInfo;
+    if (name.starts_with("light.") && name != "light.list") lightInfo = describe(scene.selected);
+    else for (int i=0; i<int(scene.lights.size()); ++i) lightInfo += (i ? "\n" : "")+describe(i);
     auto materialInfo = std::format("[MATERIAL] {} roughness={} base={} metallic={} f0={} ambient={} "
         "normalStrength={} depth={} pom={} flipY={} tiling=({},{}) offset=({},{})",
         floor.preset, floor.Roughness(), formatColor(floor.base), floor.metallic, floor.f0, floor.ambient,

@@ -10,6 +10,11 @@ public:
     // The demonstration moves one emitter on a fixed horizontal track.
     static constexpr double SweepSeconds = 8.0;
     static constexpr float SweepRadius = 5.0f;
+    static constexpr float MaxPosition = 50.0f;
+    // A light that is off has no emitter, no light and no depth maps.
+    bool enabled = true;
+    // The middle of the track. Center() is where the light is right now.
+    cy::Vec3f position{0, 2.5f, -2.5f};
     cy::Vec3f color{1, 1, 1};
     bool Sweeping() const { return sweeping_; }
     void SetSweeping(bool play) { sweeping_ = play; }

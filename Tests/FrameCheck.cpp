@@ -60,7 +60,27 @@ void CheckControls()
         scene.Light().Advance(6);
         Require(std::abs(scene.Light().Center().x) < 1e-5f, "sweep loop");
     }
+    scene.Light().position = {1,3,-4};
+    scene.Light().Seek(.25);
+    Require(scene.Light().Center() == cy::Vec3f(6,3,-4), "the sweep swings around the position");
+    // The list never gets empty or too long, and new lights do not hide in each other.
+    scene = {};
+    Require(!scene.RemoveLight(), "the last light stays");
+    for (int i=1; i<Scene::MaxLights; ++i)
+        Require(scene.AddLight() && scene.selected == i && scene.Light().shadowPoints == 16, "add a light");
+    Require(!scene.AddLight() && scene.lights.size() == 4, "light limit");
+    for (int i=0; i<4; ++i) for (int j=0; j<i; ++j)
+        Require((scene.lights[i].Center()-scene.lights[j].Center()).Length() > 3, "new lights lie apart");
+    input.SpecialKey(GLUT_KEY_RIGHT);
+    Require(scene.lights[3].Width() == 2.6f && scene.lights[0].Width() == 2.5f, "keys change the selected light");
+    scene.selected = 1;
+    const auto third = scene.lights[2].position;
+    Require(scene.RemoveLight() && scene.selected == 1 && scene.Light().position == third, "delete in the middle");
+    scene.selected = 2;
+    Require(scene.RemoveLight() && scene.selected == 1, "delete the last row");
+    scene = {};
     input.Key('r');
+    camera.SetOrbit(10, 100, -100);
     Require(camera.Radius()==2,"bare R must not reset");
     input.Key(18,true);
     Require(camera.Radius() == 20 && scene.Light().Width() == 2.5f &&
@@ -226,6 +246,56 @@ void CheckCommands()
         << "LTC3\n4 2 3 0.2\n0 0 10\n0 2 5 7\n60 0.07 1 0 0\n0.5 1 1 0 1 0 1\n1 0 0.3 1 1 1 1\n";
     Require(run("load v3").starts_with("[LOADED]") && !scene.Light().Sweeping() &&
             scene.floor.diffuse.x == 0.5f && scene.floor.specular.y == 0.3f, "legacy animation frozen");
+    // Several lights. Every setting of every light survives a preset.
+    run("reset");
+    run("light.color 1 0.5 0.1");
+    Require(run("light.add").ends_with("light=2/2") && scene.selected == 1, "add command");
+    for (const char* cmd : {"light.shape star", "light.radius 0.7", "light.inner 0.3", "light.position -3.5 1.25 2",
+          "light.rotation 40 -20 15", "light.color 0.1 0.4 1", "light.intensity 7.5", "light.points 9", "light.phase 0.3"})
+        Require(run(cmd).starts_with("[LIGHT]"), cmd);
+    Require(scene.lights[0].color.x == 1 && scene.lights[0].shadowPoints == 32 &&
+            scene.lights[0].position == cy::Vec3f(0,2.5f,-2.5f), "the other light stays");
+    run("light.add");
+    run("light.enabled off");
+    run("light.shape polygon");
+    run("light.sides 9");
+    run("light.add");
+    run("light.shape ellipse");
+    const auto many = run("light.list");
+    Require(std::ranges::count(many,'\n') == 3 && run("info").starts_with(many), "light list");
+    for (const char* cmd : {"light.add", "light.select 0", "light.select 5", "light.select 1.5", "light.position 1 2",
+          "light.position 0 51 0", "light.enabled maybe"}) {
+        Require(run(cmd).starts_with("[ERROR]"), cmd);
+        Require(run("light.list") == many, "invalid light command modified a light");
+    }
+    run("save lights");
+    run("reset");
+    Require(scene.lights.size() == 1 && run("light.remove").starts_with("[ERROR]"), "reset leaves one light");
+    run("load lights");
+    Require(run("light.list") == many && scene.selected == 0, "LTC14 light list");
+    std::ifstream saved("framecheck-presets/ltc-lights.txt");
+    const std::string text((std::istreambuf_iterator<char>(saved)), {});
+    // Cut the file anywhere: it either loads as a whole or changes nothing.
+    for (size_t end=text.size()-2; end>text.size()-150; --end) {
+        std::ofstream("framecheck-presets/ltc-cut.txt") << text.substr(0,text.rfind(' ',end));
+        Require(run("load cut").starts_with("[ERROR]") && run("light.list") == many, "cut light list");
+    }
+    for (const auto& [good, bad] : {std::pair{"\n4\n","\n5\n"}, {"\n4\n","\n0\n"}, {"\n4\n","\n3\n"},
+          {"1 -3.5 1.25 2\n","1 -3.5 99 2\n"}, {" 9\nstar"," 65\nstar"}, {"\nstar 6","\nmoon 6"}}) {
+        auto broken = text;
+        const auto at = broken.rfind(good);
+        Require(at != std::string::npos, "preset text");
+        std::ofstream("framecheck-presets/ltc-badlight.txt") << broken.replace(at,std::strlen(good),bad);
+        Require(run("load badlight").starts_with("[ERROR]") && run("light.list") == many, "bad light list");
+    }
+    run("light.select 2");
+    run("light.remove");
+    Require(scene.lights.size() == 3 && !scene.Light().enabled && scene.Light().sides == 9, "remove command");
+    run("load snapshot");
+    Require(scene.lights.size() == 1 && scene.Light().shadowPoints == 32, "a preset with one light replaces the list");
+    run("light.add");
+    run("light.demo");
+    Require(scene.lights.size() == 1 && scene.Light().shape == AreaLight::Shape::Star, "demos show one light");
     run("quit");
     Require(parser.QuitRequested(), "quit");
 }
@@ -1643,10 +1713,17 @@ void CheckFloors()
     run("save floor");
     run("reset");
     run("load floor");
-    Require(original==shot() && info==run("info"),"LTC13 preset round trip");
+    Require(original==shot() && info==run("info"),"LTC14 preset round trip");
     std::ifstream current("framecheck-presets/ltc-floor.txt");
     std::string body((std::istreambuf_iterator<char>(current)), {});
-    Require(body.starts_with("LTC13\n"),"LTC13 format");
+    const std::string oneLight = "1\n1 0 2.5 -2.5\n";
+    Require(body.starts_with("LTC14\n") && body.ends_with(oneLight),"LTC14 format");
+    body.resize(body.size()-oneLight.size());
+    body.replace(0,5,"LTC13");
+    std::ofstream("framecheck-presets/ltc-old13.txt") << body;
+    run("light.add");
+    run("load old13");
+    Require(original==shot() && info==run("info"),"LTC13 holds one light");
     body.resize(body.rfind('\n',body.size()-2)+1);
     for (auto bad : {"","2 0.5 1\n","1 0.05 1\n","1 2.1 1\n","1 0.5\n","1 0.5 -1\n","1 0.5 4.1\n","1 0.5 1 0\n"}) {
         std::ofstream("framecheck-presets/ltc-badssao.txt") << body << bad;
@@ -1847,17 +1924,42 @@ void CheckPanel()
     drag(22,258,22,258);
     drag(120,258,120,258);
     const float step=ImGui::GetFrameHeightWithSpacing();
-    drag(62,365+step,165,365+step);
+    // The list: one row per light and a row of buttons.
+    const float listY=365, listHeight=2*step;
+    const auto click=[&](float x, float y) { drag(x,y,x,y); };
+    click(50,listY+step); // Add light
+    Require(scene.lights.size()==2 && scene.selected==1,"add light button");
+    click(150,listY);
+    Require(scene.selected==0,"pick a light in the list");
+    click(22,listY+step);
+    Require(scene.lights[0].enabled && !scene.lights[1].enabled && scene.selected==0,"light checkbox");
+    capture("lights-panel.rgba");
+    click(150,listY+step);
+    click(50,listY+2*step);
+    click(50,listY+3*step);
+    Require(scene.lights.size()==4 && scene.selected==3,"add up to the limit");
+    click(50,listY+4*step);
+    Require(scene.lights.size()==4,"add button at the limit");
+    for (int i=3; i>=0; --i) click(130,listY+(i+1)*step); // Delete light
+    Require(scene.lights.size()==1 && scene.selected==0 && scene.Light().enabled,"delete light button");
+    const float size=365+step+listHeight;
+    drag(62,size,165,size);
     Require(scene.Light().Width() > 6 && camera.Yaw() == 0, "light slider or camera isolation");
-    drag(60,419+step,220,419+step);
+    drag(60,size+54,220,size+54);
     Require(scene.Light().Intensity()==10,"intensity slider maximum");
     scene.Light().SetIntensity(2);
-    drag(60,473+step,220,473+step);
+    drag(60,size+108,220,size+108);
     Require(scene.Light().shadowPoints==AreaLight::MaxShadowPoints,"shadow points slider maximum");
-    drag(60,473+step,8,473+step);
+    drag(60,size+108,8,size+108);
     Require(scene.Light().shadowPoints==1,"shadow points slider minimum");
     scene.Light().shadowPoints=32;
-    const float rows=step+ImGui::GetTextLineHeightWithSpacing(); // The slider and its memory line.
+    // Position lies below the slider and its memory line: a title and three fields.
+    const float line=ImGui::GetTextLineHeightWithSpacing();
+    drag(130,size+108+step+2*line,180,size+108+step+2*line);
+    Require(scene.Light().position.y>3 && scene.Light().position.x==0 && scene.Light().position.z==-2.5f,"light height");
+    scene.Light().position.y=2.5f;
+    const float extra=listHeight+line+step;
+    const float rows=step+line+extra;
     drag(52,500+step+rows,52,500+step+rows);
     Require(scene.Light().Sweeping(), "play sweep");
     drag(60,473+step+rows,165,473+step+rows);
@@ -1874,8 +1976,8 @@ void CheckPanel()
         ImGui::SetScrollY(controls,y);
         for (int i=0;i<3;++i) frame();
     };
-    scrollTo(8*step+2*(ImGui::GetTextLineHeightWithSpacing()+gap));
-    drag(60,609+4*step+rows,167,609+4*step+rows);
+    scrollTo(8*step+2*(ImGui::GetTextLineHeightWithSpacing()+gap)+extra);
+    drag(60,609+4*step+rows-extra,167,609+4*step+rows-extra);
     Require(scene.floor.Roughness()>.65f,"floor roughness slider");
     scrollTo(0);
     scene.floor = {};
@@ -1918,7 +2020,7 @@ void CheckPanel()
     for (int i=0;i<4;++i) frame();
     Require(scene.Light().shape==AreaLight::Shape::Star && scene.floor.preset=="polished","star demo menu");
     capture("star-panel.rgba");
-    drag(60,209,145,209);
+    drag(60,209+listHeight,145,209+listHeight);
     Require(scene.Light().innerRatio>.5f && scene.Light().Radius()==1.5f,"star inner radius slider");
     scene = {};
     camera = {};
@@ -2679,11 +2781,11 @@ void CheckLights()
     run("light.sweep off");
     run("light.intensity 4");
     run("material.ambient 0.1");
-    run("shadow.enabled off"); // Only the first light has a shadow.
     for (bool deferred : {false, true}) {
         scene.deferred = deferred;
         for (const char* shape : {"rectangle","star"}) {
             run(std::string("light.shape ")+shape);
+            run(deferred ? "light.points 1" : "light.points 32");
             const auto one = frame();
             // One light of 4 = 1 + 3. The ambient light must not count twice.
             const auto light = scene.Light();
@@ -2722,7 +2824,87 @@ void CheckLights()
     int largest = 0;
     for (size_t i=0; i<ab.size(); ++i) largest = (std::max)(largest,std::abs(int(ab[i])-int(ba[i])));
     scene.lights = {left};
-    Require(largest <= 1 && ab != frame(), "the order of the lights does not matter");
+    const auto a = frame();
+    Require(largest <= 1 && ab != a, "the order of the lights does not matter");
+    // A light that is off counts as deleted, in any place of the list.
+    scene.lights = {left,right};
+    scene.lights[1].enabled = false;
+    Require(frame() == a, "second light off");
+    scene.lights = {right,left};
+    scene.lights[0].enabled = false;
+    Require(frame() == a, "first light off");
+    scene.lights[0].enabled = true;
+    Require(frame() == ba, "light on again");
+    // Everything off leaves the ambient light.
+    for (auto& light : scene.lights) light.enabled = false;
+    const auto dark = frame();
+    scene.lights = {left};
+    scene.Light().SetIntensity(0);
+    scene.Light().position = {0,40,-40}; // The dark emitter must not hide anything.
+    const auto black = frame();
+    largest = 0;
+    for (size_t i=0; i<dark.size(); ++i) largest = (std::max)(largest,std::abs(int(dark[i])-int(black[i])));
+    Require(largest <= 1 && *std::ranges::max_element(dark) > 20, "all lights off");
+
+    // Each light throws a shadow of its own. Light adds up, so in linear light the
+    // picture with four lights is the sum of the four pictures with one light.
+    for (int points : {1,16}) for (bool deferred : {false,true}) {
+        run("reset");
+        run("model.load Assets/Models/utah_teapot.obj");
+        run("model.view");
+        run("material.ambient 0");
+        run("post.tone linear");
+        run("post.dither off");
+        scene.deferred = deferred;
+        while (scene.AddLight()) {}
+        for (int i=0; i<4; ++i) {
+            auto& light = scene.lights[i];
+            light.position = {i%2 ? 4.f : -4.f, 3.f+i, i/2 ? 5.f : -2.f};
+            light.yaw = i/2 ? 180.f : 0.f;
+            light.pitch = 30;
+            light.SetIntensity(1);
+            light.shadowPoints = points;
+            light.color = {i==0 || i==3 ? 1.f : .2f, i==1 || i==3 ? 1.f : .2f, i==2 ? 1.f : .2f};
+        }
+        const auto linear = [](unsigned char v) { return std::pow(v/255.,2.2); }; // As in display.frag.
+        const auto solo = [&](int only, bool shadow) {
+            for (int i=0; i<4; ++i) scene.lights[i].enabled = only < 0 || i == only;
+            scene.shadow.enabled = shadow;
+            return frame();
+        };
+        const auto all = solo(-1,true);
+        std::vector<double> sum(all.size());
+        std::vector<bool> skip(all.size());
+        for (int i=0; i<4; ++i) {
+            const auto one = solo(i,true), open = solo(i,false);
+            long shaded = 0;
+            for (size_t p=0; p<one.size(); ++p) {
+                sum[p] += linear(one[p]);
+                skip[p] = skip[p] || one[p] == 255;
+                shaded += open[p] > one[p]+8;
+            }
+            std::cout << "Light " << i+1 << " shades " << shaded << " values" << std::endl;
+            Require(shaded > 500, "every light needs a shadow of its own");
+        }
+        double worst = 0;
+        long compared = 0;
+        for (size_t p=0; p<all.size(); ++p) {
+            if (p%4 == 3 || skip[p] || all[p] == 255) continue;
+            worst = (std::max)(worst,std::abs(all[p]-255*std::pow(sum[p],1/2.2)));
+            ++compared;
+        }
+        std::cout << "Four lights, " << points << " points, " << (deferred ? "deferred" : "forward")
+                  << ": worst " << worst << " over " << compared/3 << " pixels" << std::endl;
+        // Five rounded values.
+        Require(compared > 3*200000 && worst < 2, "four lights add up, shadows included");
+        // Deleting a light moves the others up. Their shadows must follow.
+        solo(-1,true);
+        scene.selected = 1;
+        scene.RemoveLight();
+        const auto three = frame();
+        scene.model = Model::Load("Assets/Models/utah_teapot.obj"); // A new model redraws every map.
+        Require(frame() == three, "shadows after deleting a light");
+    }
     std::cout << "Light list checks passed." << std::endl;
 }
 

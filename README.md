@@ -19,16 +19,56 @@ Pop-Location
 
 ## Phase 15  多盏面光源
 
-进行中。现在完成了第一步，代码里的一盏灯变成了一组灯。面板上还只有一盏，画面和以前逐字节相同。加灯的按钮在第二步。
+![左上只开橙灯，右上只开蓝灯，左下两盏都开，右下把蓝灯往后移](Docs/Phase15/lights.jpg)
 
-**怎么算**。光可以直接相加。`Scene::lights` 是一张名单，每一行是一盏灯。`Renderer::Render` 每盏灯画一遍，第一遍写进画面，后面的用混合（Blending）加上去。环境光只在第一遍算，灯再多，暗处也不会变亮。`Shaders/LTC` 一行没改，每一遍仍然只认识一盏灯。
+最多 4 盏灯，每盏都有自己的影子。前两步已经完成，在画面里点选和拖动灯是第三步。
+
+**怎么用**。[Area Light 栏](Docs/Phase15/panel.png)最上面是灯的列表，一行一盏。
+
+- **Add light** 加一盏灯，自动放在没有灯的地方，默认 16 个影子点。加到 4 盏后按钮变灰。
+- 点一行选中那盏灯。下面的滑条、方向键和 light 命令都只改选中的这一盏。
+- 行首的勾是开关。关掉的灯不发光，灯板不显示，深度图的显存也还回去。
+- **Delete light** 删掉选中的灯。最后一盏删不掉，可以把它关掉。
+- **Position** 拖动 X、Y、Z 移动灯，范围 −50 到 50。Play sweep 以这个位置为中心来回走。
+- **Reset light** 只重置选中的灯，回到没有别的灯的地方。三个 demo 会把灯换回一盏。
+
+Debug Log 里也能用：
+
+```
+light.list
+light.add
+light.select 2
+light.position 2.8 2.4 2
+light.enabled off
+light.remove
+```
+
+**预设**。LTC14 保存所有的灯，包括位置和开关。LTC1 至 LTC13 读进来是一盏灯，放在原来的位置。哪一盏被选中不保存，读完选中第一盏。
+
+**怎么算**。光可以直接相加。`Scene::lights` 是一张名单，每一行是一盏灯。`Renderer::Render` 每盏灯画一遍，第一遍写进画面，后面的用混合（Blending）加上去。环境光只在第一遍算，灯再多，暗处也不会变亮。灯全关时也画一遍，只有环境光。每盏灯有自己的一叠深度图（`Renderer::shadows_`），只有动过的那盏重画。`Shaders/LTC` 一行没改，每一遍仍然只认识一盏灯。
 
 - Deferred 只记一次表面，每盏灯多铺一次全屏。
 - Forward 每盏灯把地板和模型重画一遍，用 `GL_EQUAL` 只给看得见的那一层加光。
 
-**后面的约定**。最多 4 盏（`Scene::MaxLights`），每盏都有自己的影子，新加的灯默认 16 个影子点。每盏 32 点要 128 MiB 深度图，16 点要 64 MiB，所以 4 盏全用 32 点是 512 MiB，第一盏 32 点、其余 16 点是 320 MiB。算光和查影子的时间大约跟着灯数增加。LTC1 至 LTC13 的预设读进来是一盏灯，第二步起用 LTC14 保存所有的灯。
+**耗时**。RTX 5090 笔记本显卡，1920×1080，Deferred，Release x64，三轮的中位数，只含场景渲染。第一盏 32 个影子点，后加的 16 个。转动模型时每盏灯的深度图都要重画。
 
-**验证**。改动前后 14 个画面逐字节相同，包括星形、圆盘、1 个和 32 个影子点、关影子，两种画法都有。Tests/FrameCheck.cpp 的 CheckLights 把亮度 4 的一盏灯拆成 1 和 3 的两盏，两种画法、矩形和星形，和原来最多差 1 级（满分 255）。交换两盏不同的灯，画面也最多差 1 级。这几项关掉影子测，因为现在只有第一盏灯有影子。
+| 灯 | 茶壶 | 花瓶 | 花瓶，一直转动 | 深度图显存 |
+| --- | --- | --- | --- | --- |
+| 1 盏 | 2.7 ms | 2.9 ms | 5.5 ms | 128 MiB |
+| 2 盏 | 5.3 ms | 4.8 ms | 8.5 ms | 192 MiB |
+| 3 盏 | 6.0 ms | 6.8 ms | 11.1 ms | 256 MiB |
+| 4 盏 | 7.7 ms | 9.3 ms | 13.2 ms | 320 MiB |
+| 4 盏，都是 32 点 | 没有量 | 13.1 ms | 19.6 ms | 512 MiB |
+
+笔记本显卡的频率会变，同一项三轮之间能差到 3 毫秒。旧画法（Forward）看花瓶，1 盏 5.1 ms，4 盏 13.2 ms。只有一盏灯时，和改动前没有量得出的差别。
+
+**验证**。只有一盏灯时，14 个画面和改动前逐字节相同，包括星形、圆盘、1 个、32 个和 64 个影子点、关影子，两种画法都有。Tests/FrameCheck.cpp 的 CheckLights 检查多盏灯，两种画法都测：
+
+- 四个方向各放一盏，全开的画面等于四张单灯画面相加，影子也算在内，最多差 1.3 级（满分 255）。
+- 亮度 4 的一盏拆成 1 和 3 的两盏，最多差 1 级。交换两盏不同的灯，也最多差 1 级。
+- 关掉一盏灯和没有这盏灯逐字节相同。删掉中间一盏后，其余的影子不会错位。
+
+CheckCommands 存取 4 盏不同的灯，再把文件从不同的地方切断或改坏，都会报错并保持原来的灯。
 
 ## Phase 12  先记表面，再算光
 
@@ -169,7 +209,7 @@ ssao.reset
 - 2 个点以上时，每个点的影子都有一条软边，宽度正好接上下一个点的影子，所以看不到一层层的重影。[以前、现在和 800 个点的标准答案](Docs/Phase19/blend.png)
 - 点越多，影子越准。觉得慢可以降到 16。[4、16、32、64 个点的对比](Docs/Phase19/points.png)
 - 点数不决定影子有多软，那由灯的大小和物体离地面的远近决定。[小灯和大灯](Docs/Phase19/size.png)
-- 滑条下面显示深度图占用的显存。32 个点 128 MiB，64 个点 256 MiB。**Reset light** 还原成 32。[面板](Docs/Phase19/light.png)
+- 滑条下面显示深度图占用的显存。32 个点 128 MiB，64 个点 256 MiB。**Reset light** 把第一盏还原成 32，后加的灯还原成 16。[面板](Docs/Phase19/light.png)
 
 紧接着的 **3. Shadows & AO** 管影子的开关和 Bias。同一栏下面是 SSAO，见 Phase 14。
 
@@ -336,7 +376,7 @@ material.roughness 0.25
 
 ![上方灯板，下方地板。从左至右为初始、滚转、组合旋转、重置后提高粗糙度](Docs/Phase7/rotation.png)
 
-三个角度均为 −180 至 180 度。也可单独使用 `light.yaw`、`light.pitch`、`light.roll`。正 Pitch 朝下。Reset rotation 只清零角度。Reset light 恢复整盏灯的默认设置。Play sweep 单独移动灯心。从 LTC9 开始保存形状、边数、星形比例和角度。LTC1 至 LTC8 恢复为未旋转的矩形。
+三个角度均为 −180 至 180 度。也可单独使用 `light.yaw`、`light.pitch`、`light.roll`。正 Pitch 朝下。Reset rotation 只清零角度。Reset light 恢复选中那盏灯的默认设置。Play sweep 单独移动灯心。从 LTC9 开始保存形状、边数、星形比例和角度。LTC1 至 LTC8 恢复为未旋转的矩形。
 
 [面板](Docs/Phase7/panel.png) · [数值验证](Docs/Phase7/shape-integrals.csv)。在 Tests/LtcReference.cpp 中用独立三角形面积求积与 GPU 边积分对照。pose 0 至 3 依次为初始、平移旋转、大尺寸倾斜和背面。24 组漫反射和基础 LTC 镜面项最大绝对差约 0.0000463。此误差不代表与完整 GGX 的差异。
 
@@ -413,7 +453,7 @@ material.info
 - **POM** 使用高度图的红通道，白高黑低。Depth 调节视差。关闭、Depth 为零、缺少或停用 Height 时保留原 UV。低角度按住右键用 A/D 移动更容易看到深度。只影响表面的采样，不改变几何、轮廓、深度缓冲或碰撞。
 - **Texture maps** 每行都能 Load、Replace、Clear 和独立启停。悬停可查看来源。支持 PNG、JPEG、BMP、TIFF，最大 4096² 像素总量，单边最多 8192。导入前先切到 Plain 可从空白开始。仅 Base color 按 sRGB 解码。其余按线性数据读取，标量图各自取 R，不自动拆分 ORM。Tiling 为 1 时每四个场景单位重复一次。
 - **Base color** 为底色乘数。Roughness 无图时直接使用，带图时 0.5 保持原值，其余值作偏移。Metallic 图存在并启用时取代滑条。F0 为非金属垂直入射反射率。AO 只调制 Ambient 漫反射补光，地板和模型共用这一份补光，Legacy 地板除外。所有内置材质和 Floor demo 默认 Ambient 为 0.02，灯后的地板微微可见。旧存档保留原补光值，LTC1 至 LTC4 没有这一项，按 0 读取。要灯后全黑，把 Ambient 调到 0。默认使用 Phase 6 Fresnel，可关闭重现常量 F0。
-- **Presets** 保存 LTC13，比 LTC12 多一行 SSAO 的开关、Radius 和 Strength。读取更早的预设时 SSAO 保持当前值。LTC1 至 LTC7 读取时底色增益沿用 1。内置贴图相对程序工作目录，自定义贴图记录绝对路径。移动外部文件后加载会报告缺图并使用回退值。替换失败保留原图。LTC1 至 LTC4 兼容旧着色模式，切换到 Legacy 可复现实验。
+- **Presets** 保存 LTC14，比 LTC13 多出所有灯的位置、开关和后加的灯。LTC13 比 LTC12 多一行 SSAO 的开关、Radius 和 Strength。读取更早的预设时 SSAO 保持当前值。LTC1 至 LTC7 读取时底色增益沿用 1。内置贴图相对程序工作目录，自定义贴图记录绝对路径。移动外部文件后加载会报告缺图并使用回退值。替换失败保留原图。LTC1 至 LTC4 兼容旧着色模式，切换到 Legacy 可复现实验。
 
 在 Debug Log 中逐条输入。路径可包含空格。
 
@@ -469,7 +509,7 @@ material.reset
 
 ## 移动面光源
 
-在左侧 **Area Light** 点 **Play sweep**。灯板默认居中静止，播放后沿 X 轴在 -5 和 +5 之间往返，8 秒一圈。**Pause sweep** 停在当前帧，**Center** 停在正中。拖动 **Cycle** 会暂停，它表示一圈经过的时间比例。回到中心有三个刻度，0% 和 100% 继续向右，50% 继续向左。
+在左侧 **Area Light** 点 **Play sweep**。灯板默认居中静止，播放后以 Position 为中心，沿 X 轴左右各走 5，8 秒一圈。**Pause sweep** 停在当前帧，**Center** 停在正中。拖动 **Cycle** 会暂停，它表示一圈经过的时间比例。回到中心有三个刻度，0% 和 100% 继续向右，50% 继续向左。
 
 先保持机位、灯色、粗糙度和材质颜色不动。依次在 Debug Log 执行以下命令，观察灯板和地板反光。
 
@@ -498,9 +538,12 @@ load wide
 | 命令 | 用法 |
 | --- | --- |
 | `help` / `info` / `history` | 查看命令、全部参数或最近 32 条输入 |
+| `light.list` / `light.add` / `light.remove` | 列出所有的灯，加一盏，删掉选中的一盏。最多 4 盏，最少 1 盏 |
+| `light.select` | 选中第几盏灯，从 1 数起。其余 light 命令只改选中的灯 |
+| `light.enabled` / `light.position` | on 或 off 开关选中的灯。位置 X、Y、Z 各为 -50 到 50，如 `light.position 2.8 2.4 2` |
 | `light.width` / `light.height` / `light.size` | 宽、高各为 0.2 到 10。一次设置两个值可用 `light.size 4 2` |
 | `light.intensity` | 强度 0 到 10，默认 2 |
-| `light.points` | 灯面上计算影子的点数，1 到 64 的整数，默认 32 |
+| `light.points` | 灯面上计算影子的点数，1 到 64 的整数，第一盏默认 32，后加的默认 16 |
 | `material.roughness` | 粗糙度 0.02 到 1 |
 | `light.sweep` / `light.phase` | on 或 off 播放或暂停。phase 取 0 到 1，设置后暂停 |
 | `light.color` / `material.diffuse` / `material.specular` | 分别设置灯色、旧版漫反射色和镜面色。后两条会切到旧版模式。RGB 各分量为 0 到 1，如 `light.color 1 0.5 0.25` |

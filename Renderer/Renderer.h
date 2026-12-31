@@ -25,9 +25,8 @@ private:
     // What all lights share, for the forward or the deferred shader.
     void BindLighting(cy::GLSLProgram& program, const Scene& scene, const CameraFrame& frame);
     // One light and its shadow. Each light is drawn in a pass of its own.
-    void BindLight(cy::GLSLProgram& program, const Scene& scene, int index, int shadowPoints);
-    // Returns the number of light points with a depth map, 0 without shadows.
-    int DrawShadowMaps(const Scene& scene);
+    void BindLight(cy::GLSLProgram& program, const Scene& scene, int index);
+    void DrawShadowMaps(const Scene& scene, int index);
     struct MapBinding {
         Texture texture;
         std::weak_ptr<const FloorImage> source;
@@ -61,9 +60,14 @@ private:
         float scale = 0;
         std::vector<LightView> views;
     };
-    ShadowState drawn_;
+    // Each light has depth maps of its own.
+    struct Shadow {
+        ShadowMaps maps;
+        ShadowState drawn;
+        int points = 0; // Light points with a depth map, 0 without shadows.
+    };
+    std::array<Shadow, Scene::MaxLights> shadows_;
     cy::GLSLProgram depth_;
-    ShadowMaps shadowMaps_;
     Mesh floor_;
     // The visible shape of each light, and the light it was made from.
     struct Panel {

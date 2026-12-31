@@ -20,7 +20,7 @@ cy::Vec3f AreaLight::Center() const
 {
     const double angle = 2.0 * std::numbers::pi * phase_;
     const float x = phase_ == 0.5 || phase_ == 1.0 ? 0.0f : SweepRadius * float(std::sin(angle));
-    return {x, 2.5f, -2.5f};
+    return position + cy::Vec3f(x, 0, 0);
 }
 
 void AreaLight::SetSize(float width, float height)

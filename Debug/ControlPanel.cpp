@@ -139,8 +139,42 @@ void CameraControls(Camera& camera, bool& showTiming)
     ImGui::Checkbox("Frame time", &showTiming);
 }
 
-void LightControls(AreaLight& light, bool shadows)
+// One row per light. A click picks the one that the controls below change.
+void LightList(Scene& scene)
 {
+    for (int i=0; i<int(scene.lights.size()); ++i) {
+        auto& light=scene.lights[i];
+        ImGui::PushID(i);
+        ImGui::Checkbox("##enabled",&light.enabled);
+        ImGui::SetItemTooltip("Turn this light on or off.");
+        ImGui::SameLine();
+        const float side=ImGui::GetFrameHeight();
+        const ImVec4 color(light.color.x,light.color.y,light.color.z,1);
+        if (ImGui::ColorButton("##color",color,ImGuiColorEditFlags_NoTooltip|ImGuiColorEditFlags_NoDragDrop,{side,side}))
+            scene.selected=i;
+        ImGui::SameLine();
+        const auto name="Light "+std::to_string(i+1)+"   "+AreaLight::Names[int(light.shape)]+(light.enabled ? "" : "   (off)");
+        if (ImGui::Selectable((name+"###row").c_str(),scene.selected==i)) scene.selected=i;
+        ImGui::PopID();
+    }
+    ImGui::BeginDisabled(int(scene.lights.size())==Scene::MaxLights);
+    if (ImGui::Button("Add light")) scene.AddLight();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("Up to %d lights. Each one has its own shadow\nand is one more pass over the picture.",Scene::MaxLights);
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    ImGui::BeginDisabled(scene.lights.size()==1);
+    if (ImGui::Button("Delete light")) scene.RemoveLight();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("Deletes the selected light. The last one stays.");
+    ImGui::EndDisabled();
+}
+
+void LightControls(Scene& scene)
+{
+    LightList(scene);
+    auto& light=scene.Light();
+    const bool shadows=scene.shadow.enabled;
     using Shape=AreaLight::Shape;
     int shape=int(light.shape);
     if (ImGui::Combo("Shape",&shape,AreaLight::Names,int(std::size(AreaLight::Names))))
@@ -175,9 +209,13 @@ void LightControls(AreaLight& light, bool shadows)
     ImGui::SliderInt("Shadow points",&light.shadowPoints,1,AreaLight::MaxShadowPoints,"%d",ImGuiSliderFlags_AlwaysClamp);
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
         ImGui::SetTooltip("Points on the light that look for shadows.\n1: hard shadow from the center. More: smoother edges.\nThe model is drawn once per point when it or the light moves.");
-    ImGui::TextDisabled("%d x %d px depth, %d MiB",light.shadowPoints,
-        ShadowSettings::MapSize(light.shadowPoints),ShadowSettings::MemoryMiB(light.shadowPoints));
+    int all=0;
+    for (const auto& l : scene.lights) if (l.enabled) all+=ShadowSettings::MemoryMiB(l.shadowPoints);
+    const int own=ShadowSettings::MemoryMiB(light.shadowPoints), size=ShadowSettings::MapSize(light.shadowPoints);
+    if (scene.lights.size()==1) ImGui::TextDisabled("%d x %d px depth, %d MiB",light.shadowPoints,size,own);
+    else ImGui::TextDisabled("%d x %d px, %d MiB. All: %d MiB",light.shadowPoints,size,own,all);
     ImGui::EndDisabled();
+    ModelAxes("Position",light.position,.02f,AreaLight::MaxPosition,false);
     float phase = float(light.Phase()) * 100;
     if (ImGui::SliderFloat("Cycle", &phase, 0, 100, "%.1f%%", ImGuiSliderFlags_AlwaysClamp))
         light.Seek(phase / 100.0);
@@ -196,7 +234,7 @@ void LightControls(AreaLight& light, bool shadows)
     if (ImGui::Button("Reset rotation")) light.ResetRotation();
     ImGui::PopID();
     ImGui::SameLine();
-    if (ImGui::Button("Reset light")) light = {};
+    if (ImGui::Button("Reset light")) light = scene.FreshLight(scene.selected);
 }
 
 void ShadowControls(ShadowSettings& shadow)
@@ -697,7 +735,7 @@ void ControlPanel::Section(const std::string& name, int slot, Scene& scene, Came
     order_.Title(PanelOrder::Sections, slot);
     if (!open) return;
     if (name == "Camera") CameraControls(camera, showTiming_);
-    else if (name == "Area Light") LightControls(scene.Light(), scene.shadow.enabled);
+    else if (name == "Area Light") LightControls(scene);
     else if (name == "Shadows & AO") DarkControls(scene, order_);
     else if (name == "Floor Material") {
         const auto update = MaterialControls(scene.floor, order_);

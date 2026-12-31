@@ -10,6 +10,7 @@ public:
     ShadowMaps& operator=(const ShadowMaps&) = delete;
 
     bool Resize(int size, int layers);
+    void Release();
     // Clears the layer and makes it the render target.
     void Begin(int layer) const;
     // Per-layer cameras for uniform block binding 0.
@@ -18,7 +19,6 @@ public:
     void BindTexture(int compareUnit, int depthUnit) const;
 
 private:
-    void Release();
     GLuint framebuffer_ = 0;
     GLuint depth_ = 0;
     GLuint views_ = 0;

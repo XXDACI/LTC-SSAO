@@ -2,6 +2,7 @@
 #include "AreaLight.h"
 #include "Material.h"
 #include "Model/Model.h"
+#include <algorithm>
 #include <cmath>
 #include <memory>
 #include <vector>
@@ -40,10 +41,44 @@ struct Scene {
     bool showOcclusion = false;
     // Never empty. Their light adds up.
     static constexpr int MaxLights = 4;
+    static constexpr int NewShadowPoints = 16; // Half of the first light. Each point is a depth map.
     std::vector<AreaLight> lights = std::vector<AreaLight>(1);
+    int selected = 0;
     // The one that the panel, the keys and the commands change.
-    AreaLight& Light() { return lights.front(); }
-    const AreaLight& Light() const { return lights.front(); }
+    AreaLight& Light() { return lights[selected]; }
+    const AreaLight& Light() const { return lights[selected]; }
+    // Default settings, on a spot that no other light uses. index is its place in the list.
+    AreaLight FreshLight(int index) const {
+        AreaLight light;
+        if (index) light.shadowPoints = NewShadowPoints;
+        // One spot per light, so at least one is always free.
+        for (float x : {0.f, 4.f, -4.f, 8.f}) {
+            light.position.x = x;
+            bool used = false;
+            for (int i=0; i<int(lights.size()); ++i)
+                used |= i != index && (lights[i].Center()-light.position).Length() < 2;
+            if (!used) break;
+        }
+        return light;
+    }
+    bool AddLight() {
+        if (int(lights.size()) == MaxLights) return false;
+        lights.push_back(FreshLight(int(lights.size())));
+        selected = int(lights.size())-1;
+        return true;
+    }
+    bool RemoveLight() {
+        if (lights.size() == 1) return false;
+        lights.erase(lights.begin()+selected);
+        selected = (std::min)(selected,int(lights.size())-1);
+        return true;
+    }
+    // The demos show a single light.
+    AreaLight& OnlyLight() {
+        lights.assign(1,AreaLight{});
+        selected = 0;
+        return lights.front();
+    }
     Material floor;
     PostSettings post;
     ShadowSettings shadow;

@@ -88,7 +88,7 @@ void Renderer::UpdatePanel(int index, const AreaLight& light)
         const auto& old=*panel.light;
         if (old.shape==light.shape && old.Width()==light.Width() && old.Height()==light.Height() &&
             old.yaw==light.yaw && old.pitch==light.pitch && old.roll==light.roll &&
-            old.sides==light.sides && old.innerRatio==light.innerRatio && old.Phase()==light.Phase())
+            old.sides==light.sides && old.innerRatio==light.innerRatio && old.Center()==light.Center())
             return;
     }
     const auto corners=light.GetCorners();
@@ -139,15 +139,23 @@ void Renderer::BindFloor(cy::GLSLProgram& program, const Material& m)
     program["heightScale"] = m.pom ? m.heightScale : 0.f;
 }
 
-int Renderer::DrawShadowMaps(const Scene& scene)
+void Renderer::DrawShadowMaps(const Scene& scene, int index)
 {
-    if (!scene.shadow.enabled || !scene.model) return 0;
+    auto& [maps, drawn, points] = shadows_[index];
+    points = 0;
+    if (index >= int(scene.lights.size()) || !scene.lights[index].enabled) {
+        // Deleted or off. Give the memory back.
+        maps.Release();
+        drawn = {};
+        return;
+    }
+    if (!scene.shadow.enabled || !scene.model) return;
     const auto pose = scene.ModelPose();
-    const auto& light = scene.lights.front(); // The only one with a shadow so far.
+    const auto& light = scene.lights[index];
     const auto corners = light.GetCorners();
     const auto middle = light.Center();
     const float radius = scene.model->Radius()*scene.modelScale;
-    if (!std::isfinite((pose.center-middle).Length()+radius)) return 0;
+    if (!std::isfinite((pose.center-middle).Length()+radius)) return;
     // The outline is clockwise from the emitting side.
     const auto facing = (corners[1]-middle).Cross(corners[0]-middle);
     const int count = std::clamp(light.shadowPoints,1,AreaLight::MaxShadowPoints);
@@ -158,13 +166,13 @@ int Renderer::DrawShadowMaps(const Scene& scene)
 
     // Moving only the camera leaves every depth map valid.
     static_assert(sizeof(LightView) == 20*sizeof(float));
-    const bool current = drawn_.model.lock() == scene.model && drawn_.scale == scene.modelScale &&
-        drawn_.pose.translation == pose.translation && drawn_.pose.rotation == pose.rotation &&
-        drawn_.views.size() == views.size() &&
-        !std::memcmp(drawn_.views.data(),views.data(),views.size()*sizeof(LightView));
+    const bool current = drawn.model.lock() == scene.model && drawn.scale == scene.modelScale &&
+        drawn.pose.translation == pose.translation && drawn.pose.rotation == pose.rotation &&
+        drawn.views.size() == views.size() &&
+        !std::memcmp(drawn.views.data(),views.data(),views.size()*sizeof(LightView));
     if (!current) {
-        drawn_ = {};
-        if (!shadowMaps_.Resize(size,count))
+        drawn = {};
+        if (!maps.Resize(size,count))
             throw std::runtime_error("Cannot allocate the shadow maps.");
         glEnable(GL_DEPTH_TEST);
         depth_.Bind();
@@ -172,18 +180,17 @@ int Renderer::DrawShadowMaps(const Scene& scene)
         depth_["modelRotation"] = pose.rotation;
         depth_["modelScale"] = scene.modelScale;
         for (int i=0; i<count; ++i) {
-            shadowMaps_.Begin(i);
+            maps.Begin(i);
             depth_["lightMatrix"] = views[i].matrix;
             scene.model->Draw();
         }
         // The uniform block always has its full size.
         auto block = views;
         block.resize(AreaLight::MaxShadowPoints);
-        shadowMaps_.Upload(block.data(),block.size()*sizeof(LightView));
-        drawn_ = {scene.model,pose,scene.modelScale,std::move(views)};
+        maps.Upload(block.data(),block.size()*sizeof(LightView));
+        drawn = {scene.model,pose,scene.modelScale,std::move(views)};
     }
-
-    return count;
+    points = count;
 }
 
 void Renderer::BindLighting(cy::GLSLProgram& program, const Scene& scene, const CameraFrame& frame)
@@ -200,9 +207,10 @@ void Renderer::BindLighting(cy::GLSLProgram& program, const Scene& scene, const 
     program["specularColor"] = scene.floor.specular;
 }
 
-void Renderer::BindLight(cy::GLSLProgram& program, const Scene& scene, int index, int shadowPoints)
+void Renderer::BindLight(cy::GLSLProgram& program, const Scene& scene, int index)
 {
     const auto& light = scene.lights[index];
+    const auto& [maps, drawn, shadowPoints] = shadows_[index];
     const auto corners = light.GetCorners();
     static_assert(sizeof(cy::Vec3f) == 3*sizeof(float));
     program.Bind();
@@ -210,13 +218,11 @@ void Renderer::BindLight(cy::GLSLProgram& program, const Scene& scene, int index
     program["lightCount"] = int(corners.size());
     program["starLight"] = int(light.shape == AreaLight::Shape::Star);
     program["lightCenter"] = light.Center();
-    program["lightIntensity"] = light.Intensity();
+    program["lightIntensity"] = light.enabled ? light.Intensity() : 0.f;
     program["lightColor"] = light.color;
-    program["ambient"] = index ? 0.f : scene.floor.ambient; // Only once, not once per light.
-
     program["shadowPoints"] = shadowPoints;
     if (!shadowPoints) return;
-    shadowMaps_.BindTexture(9,10);
+    maps.BindTexture(9,10);
     program["shadowBias"] = scene.shadow.bias;
     program["pointSpacing"] = std::sqrt(light.Area()/shadowPoints);
     const auto patch = light.Patch(shadowPoints);
@@ -224,10 +230,10 @@ void Renderer::BindLight(cy::GLSLProgram& program, const Scene& scene, int index
     program["patchV"] = patch[1];
     const auto middle = light.Center();
     float reach = 0;
-    for (const auto& view : drawn_.views) reach = (std::max)(reach,(view.eye-middle).Length());
+    for (const auto& view : drawn.views) reach = (std::max)(reach,(view.eye-middle).Length());
     program["lightSphere"] = cy::Vec4f(middle,reach);
     // Wider than the depth maps, which already leave a margin of two percent.
-    program["modelSphere"] = cy::Vec4f(drawn_.pose.center,1.05f*scene.model->Radius()*scene.modelScale);
+    program["modelSphere"] = cy::Vec4f(drawn.pose.center,1.05f*scene.model->Radius()*scene.modelScale);
 }
 
 void Renderer::BindGBuffer(cy::GLSLProgram& program, const CameraFrame& frame)
@@ -277,18 +283,21 @@ void Renderer::Render(const Scene& scene, const Camera& camera, int width, int h
         restore();
         throw std::runtime_error("Cannot allocate the scene buffers.");
     }
-    int shadowPoints;
-    try { shadowPoints = DrawShadowMaps(scene); }
+    try { for (int i=0; i<Scene::MaxLights; ++i) DrawShadowMaps(scene, i); }
     catch (...) { restore(); throw; }
     const auto frame = camera.Frame(static_cast<float>(width) / height);
-    const int lightCount = int(scene.lights.size());
-    for (int i=0; i<lightCount; ++i) UpdatePanel(i, scene.lights[i]);
+    std::vector<int> lit;
+    for (int i=0; i<int(scene.lights.size()); ++i) if (scene.lights[i].enabled) lit.push_back(i);
+    for (int i : lit) UpdatePanel(i, scene.lights[i]);
     // Draws once per light. The first pass writes the picture, the others add to it.
     // Alpha is a surface tag, so it keeps the value of the first pass.
     const auto eachLight = [&](cy::GLSLProgram& program, const auto& drawPass) {
-        for (int i=0; i<lightCount; ++i) {
-            BindLight(program, scene, i, i ? 0 : shadowPoints);
-            if (i == 1) {
+        // With every light off, one pass without light still draws the ambient light.
+        const int passes = (std::max)(1,int(lit.size()));
+        for (int pass=0; pass<passes; ++pass) {
+            BindLight(program, scene, lit.empty() ? 0 : lit[pass]);
+            program["ambient"] = pass ? 0.f : scene.floor.ambient; // Only once, not once per light.
+            if (pass == 1) {
                 glEnable(GL_BLEND);
                 glBlendFuncSeparate(GL_ONE, GL_ONE, GL_ZERO, GL_ONE);
                 glDepthFunc(GL_EQUAL); // Matters in the forward path. Light only what is visible.
@@ -352,7 +361,7 @@ void Renderer::Render(const Scene& scene, const Camera& camera, int width, int h
     program_["mvp"] = frame.viewProjection;
     program_["drawModel"] = 0;
     program_["drawEmitter"] = 1;
-    for (int i=0; i<lightCount; ++i) {
+    for (int i : lit) {
         program_["lightIntensity"] = scene.lights[i].Intensity();
         program_["lightColor"] = scene.lights[i].color;
         panels_[i].mesh.Draw();
