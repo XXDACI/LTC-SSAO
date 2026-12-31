@@ -169,8 +169,8 @@ void Save(const fs::path& path, const Camera& camera, const Scene& scene)
     fs::create_directories(path.parent_path());
     std::ofstream file(path);
     file << std::setprecision(std::numeric_limits<float>::max_digits10);
-    file << "LTC13\n" << scene.light.Width() << ' ' << scene.light.Height() << ' '
-         << scene.light.Intensity() << ' ' << scene.floor.Roughness() << '\n'
+    file << "LTC13\n" << scene.Light().Width() << ' ' << scene.Light().Height() << ' '
+         << scene.Light().Intensity() << ' ' << scene.floor.Roughness() << '\n'
          << camera.Yaw() << ' ' << camera.Pitch() << ' ' << camera.Radius() << '\n'
          << camera.Position().x << ' ' << camera.Position().y << ' ' << camera.Position().z
          << ' ' << camera.Speed() << '\n'
@@ -178,17 +178,17 @@ void Save(const fs::path& path, const Camera& camera, const Scene& scene)
          << (camera.mode == Camera::Mode::Fly) << ' ' << camera.smoothing << ' ' << camera.invertY << '\n';
     // Snapshots always reload paused at the exact point of capture.
     file << std::setprecision(std::numeric_limits<double>::max_digits10)
-         << scene.light.Phase() << '\n';
-    for (const auto& rgb : {scene.light.color, scene.floor.diffuse, scene.floor.specular})
+         << scene.Light().Phase() << '\n';
+    for (const auto& rgb : {scene.Light().color, scene.floor.diffuse, scene.floor.specular})
         file << rgb.x << ' ' << rgb.y << ' ' << rgb.z << '\n';
     WriteFloor(file,scene.floor);
     file << scene.floor.fresnel << '\n' << scene.floor.refine << '\n' << scene.floor.albedoGain << '\n';
-    const auto& l=scene.light;
+    const auto& l=scene.Light();
     file << AreaLight::Keys[int(l.shape)] << ' ' << l.sides << ' ' << l.innerRatio << ' '
          << l.yaw << ' ' << l.pitch << ' ' << l.roll << '\n';
     file << scene.post.exposure << ' ' << PostSettings::Keys[int(scene.post.tone)]
          << ' ' << scene.post.dithering << '\n';
-    file << scene.shadow.enabled << ' ' << scene.shadow.bias << ' ' << scene.light.shadowPoints << '\n';
+    file << scene.shadow.enabled << ' ' << scene.shadow.bias << ' ' << scene.Light().shadowPoints << '\n';
     file << scene.ssao.enabled << ' ' << scene.ssao.radius << ' ' << scene.ssao.strength << '\n';
     file.close();
     if (!file) throw std::runtime_error("Could not write preset.");
@@ -241,9 +241,9 @@ std::string Load(const fs::path& path, Camera& camera, Scene& scene)
 
     // Apply only after the entire snapshot has passed validation.
     Scene next;
-    next.light.SetSize(Checked(w, AreaLight::MinSize, AreaLight::MaxSize),
+    next.Light().SetSize(Checked(w, AreaLight::MinSize, AreaLight::MaxSize),
                        Checked(h, AreaLight::MinSize, AreaLight::MaxSize));
-    next.light.SetIntensity(Checked(intensity, 0, AreaLight::MaxIntensity));
+    next.Light().SetIntensity(Checked(intensity, 0, AreaLight::MaxIntensity));
     next.floor.SetRoughness(Checked(roughness, Material::MinRoughness, 1));
     const auto readColor = [&](cy::Vec3f& rgb, bool legacy) {
         bool discarded = false;
@@ -259,8 +259,8 @@ std::string Load(const fs::path& path, Camera& camera, Scene& scene)
         double phase;
         if (!(file >> phase) || !std::isfinite(phase) || phase < 0 || phase > 1)
             throw std::runtime_error("Invalid light phase.");
-        next.light.Seek(phase);
-        readColor(next.light.color, false);
+        next.Light().Seek(phase);
+        readColor(next.Light().color, false);
     }
     readColor(next.floor.diffuse, !snapshot);
     readColor(next.floor.specular, !snapshot);
@@ -280,7 +280,7 @@ std::string Load(const fs::path& path, Camera& camera, Scene& scene)
     }
     if (hasShape) {
         std::string key;
-        auto& l=next.light;
+        auto& l=next.Light();
         if (!(file >> key >> l.sides >> l.innerRatio >> l.yaw >> l.pitch >> l.roll)
             || l.sides<3 || l.sides>AreaLight::MaxVertices)
             throw std::runtime_error("Invalid light geometry.");
@@ -298,14 +298,14 @@ std::string Load(const fs::path& path, Camera& camera, Scene& scene)
     }
     // Older files have no shadow settings. Keep the current ones.
     next.shadow = scene.shadow;
-    next.light.shadowPoints = scene.light.shadowPoints;
+    next.Light().shadowPoints = scene.Light().shadowPoints;
     if (hasShadow) {
         if (!(file >> next.shadow.enabled >> next.shadow.bias))
             throw std::runtime_error("Invalid shadow settings.");
         Checked(next.shadow.bias, 0, ShadowSettings::MaxBias);
     }
     if (hasPoints) {
-        int& points = next.light.shadowPoints;
+        int& points = next.Light().shadowPoints;
         if (!(file >> points) || points < 1 || points > AreaLight::MaxShadowPoints)
             throw std::runtime_error("Invalid shadow points.");
     }
@@ -380,7 +380,7 @@ std::string CommandParser::Execute(const std::string& line, Camera& camera, Scen
         return "Closing renderer.";
     }
 
-    auto& light = scene.light;
+    auto& light = scene.Light();
     auto& floor = scene.floor;
     const auto size = [&](size_t i) { return Number(args[i], AreaLight::MinSize, AreaLight::MaxSize); };
     const auto rgb = [&] { return cy::Vec3f(Number(args[0], 0, 1), Number(args[1], 0, 1),
@@ -623,18 +623,20 @@ std::string CommandParser::Execute(const std::string& line, Camera& camera, Scen
     } catch (const std::exception& error) {
         return std::format("[ERROR] {}: {}", name, error.what());
     }
+    // Load and reset replace the lights, so look the light up again.
+    const auto& shown = scene.Light();
     const auto formatColor = [](const cy::Vec3f& c) { return std::format("({},{},{})", c.x, c.y, c.z); };
     auto lightInfo = std::format("[LIGHT] width={} height={} intensity={} color={} sweep={} phase={:.6f} x={:.3f}",
-        light.Width(), light.Height(), light.Intensity(), formatColor(light.color),
-        light.Sweeping() ? "on" : "off", light.Phase(), light.Center().x);
-    lightInfo += std::format(" shape={} yaw={} pitch={} roll={}",AreaLight::Keys[int(light.shape)],
-                             light.yaw,light.pitch,light.roll);
-    lightInfo += std::format(" points={}",light.shadowPoints);
-    if (light.Radial()) lightInfo+=std::format(" radius={}",light.Radius());
-    if (light.shape==AreaLight::Shape::Star) lightInfo+=std::format(" inner={}",light.Radius()*light.innerRatio);
-    if (light.shape==AreaLight::Shape::Polygon) lightInfo+=std::format(" sides={}",light.sides);
-    if (light.shape==AreaLight::Shape::Ellipse)
-        lightInfo+=std::format(" radii=({},{})",light.Radius(),light.Height()*.5f);
+        shown.Width(), shown.Height(), shown.Intensity(), formatColor(shown.color),
+        shown.Sweeping() ? "on" : "off", shown.Phase(), shown.Center().x);
+    lightInfo += std::format(" shape={} yaw={} pitch={} roll={}",AreaLight::Keys[int(shown.shape)],
+                             shown.yaw,shown.pitch,shown.roll);
+    lightInfo += std::format(" points={}",shown.shadowPoints);
+    if (shown.Radial()) lightInfo+=std::format(" radius={}",shown.Radius());
+    if (shown.shape==AreaLight::Shape::Star) lightInfo+=std::format(" inner={}",shown.Radius()*shown.innerRatio);
+    if (shown.shape==AreaLight::Shape::Polygon) lightInfo+=std::format(" sides={}",shown.sides);
+    if (shown.shape==AreaLight::Shape::Ellipse)
+        lightInfo+=std::format(" radii=({},{})",shown.Radius(),shown.Height()*.5f);
     auto materialInfo = std::format("[MATERIAL] {} roughness={} base={} metallic={} f0={} ambient={} "
         "normalStrength={} depth={} pom={} flipY={} tiling=({},{}) offset=({},{})",
         floor.preset, floor.Roughness(), formatColor(floor.base), floor.metallic, floor.f0, floor.ambient,

@@ -7,6 +7,7 @@
 #include "Graphics/ViewportTarget.h"
 #include "Graphics/Texture.h"
 #include <cyGL.h>
+#include <array>
 #include <optional>
 
 class Renderer {
@@ -21,8 +22,10 @@ private:
     void DrawSurfaces(cy::GLSLProgram& program, const Scene& scene, const CameraFrame& frame);
     void BindFloor(cy::GLSLProgram& program, const Material& material);
     void BindGBuffer(cy::GLSLProgram& program, const CameraFrame& frame);
-    // Everything light.glsl and shadow.glsl need, for the forward or the deferred shader.
-    void BindLight(cy::GLSLProgram& program, const Scene& scene, const CameraFrame& frame, int shadowPoints);
+    // What all lights share, for the forward or the deferred shader.
+    void BindLighting(cy::GLSLProgram& program, const Scene& scene, const CameraFrame& frame);
+    // One light and its shadow. Each light is drawn in a pass of its own.
+    void BindLight(cy::GLSLProgram& program, const Scene& scene, int index, int shadowPoints);
     // Returns the number of light points with a depth map, 0 without shadows.
     int DrawShadowMaps(const Scene& scene);
     struct MapBinding {
@@ -31,7 +34,7 @@ private:
         bool uploaded = false;
     };
     std::array<MapBinding, Material::Count> floorMaps_;
-    void UpdatePanel(const AreaLight& light);
+    void UpdatePanel(int index, const AreaLight& light);
 
     ViewportTarget hdr_{ViewportTarget::Format::Hdr};
     GBuffer gbuffer_; // Allocated on the first deferred frame.
@@ -62,6 +65,10 @@ private:
     cy::GLSLProgram depth_;
     ShadowMaps shadowMaps_;
     Mesh floor_;
-    Mesh panel_;
-    std::optional<AreaLight> uploadedLight_;
+    // The visible shape of each light, and the light it was made from.
+    struct Panel {
+        Mesh mesh;
+        std::optional<AreaLight> light;
+    };
+    std::array<Panel, Scene::MaxLights> panels_;
 };

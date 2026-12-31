@@ -81,10 +81,11 @@ bool Renderer::Initialize()
     return true;
 }
 
-void Renderer::UpdatePanel(const AreaLight& light)
+void Renderer::UpdatePanel(int index, const AreaLight& light)
 {
-    if (uploadedLight_) {
-        const auto& old=*uploadedLight_;
+    auto& panel=panels_[index];
+    if (panel.light) {
+        const auto& old=*panel.light;
         if (old.shape==light.shape && old.Width()==light.Width() && old.Height()==light.Height() &&
             old.yaw==light.yaw && old.pitch==light.pitch && old.roll==light.roll &&
             old.sides==light.sides && old.innerRatio==light.innerRatio && old.Phase()==light.Phase())
@@ -92,27 +93,18 @@ void Renderer::UpdatePanel(const AreaLight& light)
     }
     const auto corners=light.GetCorners();
     const auto center=light.Center();
-    const bool star=light.shape==AreaLight::Shape::Star;
     // Reverse clockwise edges for GL's CCW front. Every star edge sees its center.
     std::vector<cy::Vec3f> triangles;
     triangles.reserve(3*corners.size());
-    if (star) {
+    if (light.shape==AreaLight::Shape::Star) {
         for (size_t i=0; i<corners.size(); ++i)
             triangles.insert(triangles.end(),{center,corners[(i+1)%corners.size()],corners[i]});
     } else {
         for (size_t i=corners.size()-1; i>1; --i)
             triangles.insert(triangles.end(),{corners[0],corners[i],corners[i-1]});
     }
-    panel_.Upload(triangles,GL_DYNAMIC_DRAW);
-    static_assert(sizeof(cy::Vec3f)==3*sizeof(float));
-    for (auto* program : {&program_, &lighting_}) {
-        program->Bind();
-        program->SetUniform("lightCorners[0]",corners.data(),int(corners.size()));
-        (*program)["lightCount"]=int(corners.size());
-        (*program)["starLight"]=int(star);
-        (*program)["lightCenter"]=center;
-    }
-    uploadedLight_=light;
+    panel.mesh.Upload(triangles,GL_DYNAMIC_DRAW);
+    panel.light=light;
 }
 
 void Renderer::BindFloor(cy::GLSLProgram& program, const Material& m)
@@ -151,16 +143,17 @@ int Renderer::DrawShadowMaps(const Scene& scene)
 {
     if (!scene.shadow.enabled || !scene.model) return 0;
     const auto pose = scene.ModelPose();
-    const auto corners = scene.light.GetCorners();
-    const auto middle = scene.light.Center();
+    const auto& light = scene.lights.front(); // The only one with a shadow so far.
+    const auto corners = light.GetCorners();
+    const auto middle = light.Center();
     const float radius = scene.model->Radius()*scene.modelScale;
     if (!std::isfinite((pose.center-middle).Length()+radius)) return 0;
     // The outline is clockwise from the emitting side.
     const auto facing = (corners[1]-middle).Cross(corners[0]-middle);
-    const int count = std::clamp(scene.light.shadowPoints,1,AreaLight::MaxShadowPoints);
+    const int count = std::clamp(light.shadowPoints,1,AreaLight::MaxShadowPoints);
     const int size = ShadowSettings::MapSize(count);
     std::vector<LightView> views;
-    for (const auto& eye : scene.light.SurfacePoints(count))
+    for (const auto& eye : light.SurfacePoints(count))
         views.push_back(ViewFrom(eye,facing,pose.center,radius,size));
 
     // Moving only the camera leaves every depth map valid.
@@ -193,31 +186,43 @@ int Renderer::DrawShadowMaps(const Scene& scene)
     return count;
 }
 
-void Renderer::BindLight(cy::GLSLProgram& program, const Scene& scene, const CameraFrame& frame, int shadowPoints)
+void Renderer::BindLighting(cy::GLSLProgram& program, const Scene& scene, const CameraFrame& frame)
 {
     program.Bind();
     ltcMatrix_.Bind(0);
     ltcAmplitude_.Bind(1);
     ltcSchlick_.Bind(8);
     program["cameraPos"] = frame.position;
-    program["lightIntensity"] = scene.light.Intensity();
-    program["lightColor"] = scene.light.color;
     program["usePbr"] = int(!scene.floor.legacy);
     program["useFresnel"] = int(scene.floor.fresnel);
     program["refineReflection"] = int(scene.floor.refine);
-    program["ambient"] = scene.floor.ambient;
     program["diffuseColor"] = scene.floor.diffuse;
     program["specularColor"] = scene.floor.specular;
+}
+
+void Renderer::BindLight(cy::GLSLProgram& program, const Scene& scene, int index, int shadowPoints)
+{
+    const auto& light = scene.lights[index];
+    const auto corners = light.GetCorners();
+    static_assert(sizeof(cy::Vec3f) == 3*sizeof(float));
+    program.Bind();
+    program.SetUniform("lightCorners[0]",corners.data(),int(corners.size()));
+    program["lightCount"] = int(corners.size());
+    program["starLight"] = int(light.shape == AreaLight::Shape::Star);
+    program["lightCenter"] = light.Center();
+    program["lightIntensity"] = light.Intensity();
+    program["lightColor"] = light.color;
+    program["ambient"] = index ? 0.f : scene.floor.ambient; // Only once, not once per light.
 
     program["shadowPoints"] = shadowPoints;
     if (!shadowPoints) return;
     shadowMaps_.BindTexture(9,10);
     program["shadowBias"] = scene.shadow.bias;
-    program["pointSpacing"] = std::sqrt(scene.light.Area()/shadowPoints);
-    const auto patch = scene.light.Patch(shadowPoints);
+    program["pointSpacing"] = std::sqrt(light.Area()/shadowPoints);
+    const auto patch = light.Patch(shadowPoints);
     program["patchU"] = patch[0];
     program["patchV"] = patch[1];
-    const auto middle = scene.light.Center();
+    const auto middle = light.Center();
     float reach = 0;
     for (const auto& view : drawn_.views) reach = (std::max)(reach,(view.eye-middle).Length());
     program["lightSphere"] = cy::Vec4f(middle,reach);
@@ -276,7 +281,23 @@ void Renderer::Render(const Scene& scene, const Camera& camera, int width, int h
     try { shadowPoints = DrawShadowMaps(scene); }
     catch (...) { restore(); throw; }
     const auto frame = camera.Frame(static_cast<float>(width) / height);
-    UpdatePanel(scene.light);
+    const int lightCount = int(scene.lights.size());
+    for (int i=0; i<lightCount; ++i) UpdatePanel(i, scene.lights[i]);
+    // Draws once per light. The first pass writes the picture, the others add to it.
+    // Alpha is a surface tag, so it keeps the value of the first pass.
+    const auto eachLight = [&](cy::GLSLProgram& program, const auto& drawPass) {
+        for (int i=0; i<lightCount; ++i) {
+            BindLight(program, scene, i, i ? 0 : shadowPoints);
+            if (i == 1) {
+                glEnable(GL_BLEND);
+                glBlendFuncSeparate(GL_ONE, GL_ONE, GL_ZERO, GL_ONE);
+                glDepthFunc(GL_EQUAL); // Matters in the forward path. Light only what is visible.
+            }
+            drawPass();
+        }
+        glDisable(GL_BLEND);
+        glDepthFunc(GL_LESS);
+    };
     const bool showOcclusion = scene.deferred && scene.ssao.enabled && scene.showOcclusion;
     glViewport(0, 0, width, height);
     glEnable(GL_DEPTH_TEST);
@@ -309,31 +330,33 @@ void Renderer::Render(const Scene& scene, const Camera& camera, int width, int h
             glActiveTexture(GL_TEXTURE0);
         }
 
-        // Second pass: one triangle over the screen lights every pixel once.
+        // Second pass: one triangle over the screen lights every pixel, once per light.
         gbuffer_.BindLight();
-        BindLight(lighting_, scene, frame, shadowPoints);
+        BindLighting(lighting_, scene, frame);
         BindGBuffer(lighting_, frame);
         lighting_["useOcclusion"] = int(occlusion);
-        fullScreen_.Draw();
+        eachLight(lighting_, [&] { fullScreen_.Draw(); });
         glEnable(GL_DEPTH_TEST);
         hdr_.Bind(); // Same color and depth, so the emitter is hidden correctly.
     } else {
         hdr_.Bind();
         glClearColor(0, 0, 0, 1);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-        BindLight(program_, scene, frame, shadowPoints);
+        BindLighting(program_, scene, frame);
         program_["drawEmitter"] = 0;
-        DrawSurfaces(program_, scene, frame);
+        eachLight(program_, [&] { DrawSurfaces(program_, scene, frame); });
     }
 
-    // The light itself needs no lighting.
+    // The lights themselves need no lighting.
     program_.Bind();
     program_["mvp"] = frame.viewProjection;
-    program_["lightIntensity"] = scene.light.Intensity();
-    program_["lightColor"] = scene.light.color;
     program_["drawModel"] = 0;
     program_["drawEmitter"] = 1;
-    panel_.Draw();
+    for (int i=0; i<lightCount; ++i) {
+        program_["lightIntensity"] = scene.lights[i].Intensity();
+        program_["lightColor"] = scene.lights[i].color;
+        panels_[i].mesh.Draw();
+    }
 
     // Read the depth-winning surface before post processing replaces alpha.
     if (pick && pick->x >= 0 && pick->x < width && pick->y >= 0 && pick->y < height) {

@@ -23,7 +23,7 @@ void InputManager::Key(unsigned char key, bool resetChord)
 
 void InputManager::SpecialKey(int key)
 {
-    auto& light = scene_.light;
+    auto& light = scene_.Light();
     const float w = light.Width();
     const float h = light.Height();
     if (light.Radial() && (key==GLUT_KEY_UP || key==GLUT_KEY_DOWN)) {

@@ -697,7 +697,7 @@ void ControlPanel::Section(const std::string& name, int slot, Scene& scene, Came
     order_.Title(PanelOrder::Sections, slot);
     if (!open) return;
     if (name == "Camera") CameraControls(camera, showTiming_);
-    else if (name == "Area Light") LightControls(scene.light, scene.shadow.enabled);
+    else if (name == "Area Light") LightControls(scene.Light(), scene.shadow.enabled);
     else if (name == "Shadows & AO") DarkControls(scene, order_);
     else if (name == "Floor Material") {
         const auto update = MaterialControls(scene.floor, order_);
@@ -932,7 +932,8 @@ void ControlPanel::DrawFrame(Renderer& renderer, Scene& scene, Camera& camera,
     }
     // Advance once per rendered frame, independent of the camera and panel visibility.
     if (windowActive_ && lastFrame_ != std::chrono::steady_clock::time_point{})
-        scene.light.Advance(std::chrono::duration<double>(now - lastFrame_).count());
+        for (auto& light : scene.lights)
+            light.Advance(std::chrono::duration<double>(now - lastFrame_).count());
     lastFrame_ = now;
     ImGui::GetIO().DisplaySize = {float(width), float(height)};
     ImGui::NewFrame();

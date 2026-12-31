@@ -4,7 +4,7 @@
 #include "Model/Model.h"
 #include <cmath>
 #include <memory>
-
+#include <vector>
 
 struct PostSettings {
     enum class Tone { Reinhard, AcesFit, Linear };
@@ -38,7 +38,12 @@ struct Scene {
     bool deferred = true;
     // Show how open each pixel is to ambient light instead of the picture. Needs the deferred path.
     bool showOcclusion = false;
-    AreaLight light;
+    // Never empty. Their light adds up.
+    static constexpr int MaxLights = 4;
+    std::vector<AreaLight> lights = std::vector<AreaLight>(1);
+    // The one that the panel, the keys and the commands change.
+    AreaLight& Light() { return lights.front(); }
+    const AreaLight& Light() const { return lights.front(); }
     Material floor;
     PostSettings post;
     ShadowSettings shadow;

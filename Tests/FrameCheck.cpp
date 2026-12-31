@@ -32,7 +32,7 @@ void CheckControls()
     Camera camera;
     InputManager input(camera, scene);
     input.SpecialKey(GLUT_KEY_RIGHT);
-    auto corners = scene.light.GetCorners();
+    auto corners = scene.Light().GetCorners();
     Require(std::abs(corners[2].x - 1.30f) < 1e-5f && corners[0].y == 1.25f, "wrong corner");
     for (int i = 0; i < 210; ++i) {
         input.SpecialKey(GLUT_KEY_RIGHT);
@@ -40,30 +40,30 @@ void CheckControls()
         input.SpecialKey(GLUT_KEY_PAGE_UP);
         input.Key('[');
     }
-    Require(scene.light.Width() == 10 && scene.light.Height() == 0.2f, "size bounds");
-    Require(scene.light.Intensity() == 10 && scene.floor.Roughness() == 0.02f, "material bounds");
+    Require(scene.Light().Width() == 10 && scene.Light().Height() == 0.2f, "size bounds");
+    Require(scene.Light().Intensity() == 10 && scene.floor.Roughness() == 0.02f, "material bounds");
     camera.SetOrbit(10, 100, -100);
     Require(camera.Pitch() == 89 && camera.Radius() == 2, "orbit bounds");
-    const auto start = scene.light.GetCorners();
+    const auto start = scene.Light().GetCorners();
     input.Key('1');
     input.Key('2');
-    scene.light.Advance(2);
+    scene.Light().Advance(2);
     Require(scene.floor.diffuse == cy::Vec3f(1,1,1) && scene.floor.specular == cy::Vec3f(1,1,1)
-            && scene.light.GetCorners() == start, "static defaults and retired keys");
+            && scene.Light().GetCorners() == start, "static defaults and retired keys");
     for (int fps : {30, 120}) {
-        scene.light.Seek(0);
-        scene.light.SetSweeping(true);
-        for (int i = 0; i < 2*fps; ++i) scene.light.Advance(1.0/fps);
-        Require(std::abs(scene.light.Phase() - 0.25) < 1e-8, "sweep frame independence");
+        scene.Light().Seek(0);
+        scene.Light().SetSweeping(true);
+        for (int i = 0; i < 2*fps; ++i) scene.Light().Advance(1.0/fps);
+        Require(std::abs(scene.Light().Phase() - 0.25) < 1e-8, "sweep frame independence");
         for (int i=0; i<4; ++i)
-            Require(scene.light.GetCorners()[i] == start[i] + cy::Vec3f(5,0,0), "light translated rigidly");
-        scene.light.Advance(6);
-        Require(std::abs(scene.light.Center().x) < 1e-5f, "sweep loop");
+            Require(scene.Light().GetCorners()[i] == start[i] + cy::Vec3f(5,0,0), "light translated rigidly");
+        scene.Light().Advance(6);
+        Require(std::abs(scene.Light().Center().x) < 1e-5f, "sweep loop");
     }
     input.Key('r');
     Require(camera.Radius()==2,"bare R must not reset");
     input.Key(18,true);
-    Require(camera.Radius() == 20 && scene.light.Width() == 2.5f &&
+    Require(camera.Radius() == 20 && scene.Light().Width() == 2.5f &&
             scene.floor.specular == cy::Vec3f(1,1,1), "reset");
 }
 
@@ -179,13 +179,13 @@ void CheckCommands()
     run("material.diffuse 0.5 0.6 0.7");
     run("light.color 1 0.75 0.5");
     run("light.sweep on");
-    Require(scene.light.Sweeping(), "sweep command");
+    Require(scene.Light().Sweeping(), "sweep command");
     run("light.phase 0.75");
-    Require(!scene.light.Sweeping() && scene.light.Center().x == -5 &&
-            scene.light.color == cy::Vec3f(1,0.75f,0.5f), "seek and emission");
+    Require(!scene.Light().Sweeping() && scene.Light().Center().x == -5 &&
+            scene.Light().color == cy::Vec3f(1,0.75f,0.5f), "seek and emission");
     const auto color = scene.floor.specular;
     const auto info = run("info");
-    Require(scene.light.Width() == 4 && scene.light.Height() == 2 && scene.light.Intensity() == 10 &&
+    Require(scene.Light().Width() == 4 && scene.Light().Height() == 2 && scene.Light().Intensity() == 10 &&
             scene.floor.Roughness() == 0.15f && scene.floor.specular == cy::Vec3f(0.7f,0.6f,0.5f) &&
             camera.Yaw() == -25 && camera.Pitch() == 31 && camera.Radius() == 12, "settings");
     for (const char* cmd : {"light.size 6", "light.size 6 xyz", "light.width 0.1",
@@ -206,7 +206,7 @@ void CheckCommands()
     std::ofstream("framecheck-presets/ltc-broken.txt") << "LTC1\n1 2 3 0.5\n0 15 20\n0 1";
     Require(run("load broken").starts_with("[ERROR]") && run("info") == info, "partial load");
     run("light.reset");
-    Require(scene.light.Width() == 2.5f && scene.floor.Roughness() == 0.15f, "light reset scope");
+    Require(scene.Light().Width() == 2.5f && scene.floor.Roughness() == 0.15f, "light reset scope");
     run("material.reset");
     Require(scene.floor.preset=="legacy" && scene.floor.legacy && scene.floor.Roughness()==.25f &&
             scene.floor.specular==cy::Vec3f(1,1,1) && camera.Radius()==12,"material reset scope");
@@ -224,7 +224,7 @@ void CheckCommands()
     Require(scene.floor.ambient == 0, "old presets have no ambient light");
     std::ofstream("framecheck-presets/ltc-v3.txt")
         << "LTC3\n4 2 3 0.2\n0 0 10\n0 2 5 7\n60 0.07 1 0 0\n0.5 1 1 0 1 0 1\n1 0 0.3 1 1 1 1\n";
-    Require(run("load v3").starts_with("[LOADED]") && !scene.light.Sweeping() &&
+    Require(run("load v3").starts_with("[LOADED]") && !scene.Light().Sweeping() &&
             scene.floor.diffuse.x == 0.5f && scene.floor.specular.y == 0.3f, "legacy animation frozen");
     run("quit");
     Require(parser.QuitRequested(), "quit");
@@ -247,12 +247,12 @@ void CheckReader()
         Require(WriteFile(writer, batch, sizeof(batch) - 1, &sent, nullptr), "send commands");
         const auto deadline = GetTickCount64() + 3000;
         bool sawFirst = false;
-        while (scene.light.Width() != 5 && GetTickCount64() < deadline) {
+        while (scene.Light().Width() != 5 && GetTickCount64() < deadline) {
             console.Pump(camera, scene);
-            if (scene.light.Width() == 4) sawFirst = true;
+            if (scene.Light().Width() == 4) sawFirst = true;
             Sleep(1);
         }
-        Require(sawFirst && scene.light.Width() == 5, "ordered console input");
+        Require(sawFirst && scene.Light().Width() == 5, "ordered console input");
         Sleep(30);
         console.Pump(camera, scene);
         Require(scene.floor.Roughness() == 0.25f, "partial input applied");
@@ -314,7 +314,7 @@ void CheckFrames()
     // Recreate the old orbit shot independently of the new mouse bindings.
     camera.SetOrbit(-27.5f, 31, 20.0f - 142 * 0.03f);
     capture("orbit");
-    scene.light.Seek(0.25);
+    scene.Light().Seek(0.25);
     capture("moved");
     input.Key('R',true);
     capture("reset");
@@ -330,8 +330,8 @@ void CheckFrames()
     std::ofstream("console.rgba", std::ios::binary).write(
         reinterpret_cast<const char*>(viaConsole.data()), viaConsole.size());
     input.Key('r',true);
-    scene.light.SetSize(4, 2.5f);
-    scene.light.SetIntensity(3);
+    scene.Light().SetSize(4, 2.5f);
+    scene.Light().SetIntensity(3);
     scene.floor.SetRoughness(0.12f);
     draw();
     Require(viaConsole == ReadFrame(), "different setter and console frames");
@@ -364,28 +364,28 @@ void CheckSweepFrames()
         return weightedX / weight;
     };
     const auto center = shot("center");
-    scene.light.SetSweeping(true);
-    scene.light.Advance(2);
+    scene.Light().SetSweeping(true);
+    scene.Light().Advance(2);
     const auto right = shot("right");
-    scene.light.Advance(4);
+    scene.Light().Advance(4);
     const auto left = shot("left");
-    scene.light.SetSweeping(false);
-    scene.light.Advance(3);
+    scene.Light().SetSweeping(false);
+    scene.Light().Advance(3);
     Require(left == shot("paused"), "unstable pause");
     for (int y : {0,270}) {
         const auto a = peakX(left,y,y+270), b = peakX(center,y,y+270), c = peakX(right,y,y+270);
         std::cout << (y ? "Emitter" : "Floor") << " bright X: " << a << ", " << b << ", " << c << std::endl;
         Require(a < b-25 && b < c-25, "light and reflection must both shift");
     }
-    scene.light.Seek(0);
+    scene.Light().Seek(0);
     Require(center == shot("centered"), "center must match initial frame");
-    scene.light.color = {1,0,0};
+    scene.Light().color = {1,0,0};
     const auto red = shot("red");
     for (size_t i=0; i<red.size(); i+=4)
         Require(red[i] == center[i] && !red[i+1] && !red[i+2], "emission must tint both paths");
-    scene.light.color = {1,1,1};
+    scene.Light().color = {1,1,1};
     camera.SetPosition(camera.Position()+cy::Vec3f(2,0,0));
-    Require(shot("viewpoint") != center && scene.light.Center().x == 0, "camera-only comparison");
+    Require(shot("viewpoint") != center && scene.Light().Center().x == 0, "camera-only comparison");
     Require(scene.floor.specular == cy::Vec3f(1,1,1) && scene.floor.diffuse == cy::Vec3f(1,1,1),
             "lighting changed material");
 }
@@ -622,14 +622,14 @@ void CheckModel()
     unchanged(focused);
     Require(old.expired() && !scene.model && shot("model-empty.rgba")!=first,"model clear");
     const Camera beforeSwitch=camera;
-    const auto lightCenter=scene.light.Center();
+    const auto lightCenter=scene.Light().Center();
     const auto floorColor=scene.floor.base;
     for (const auto& item: Model::Presets) {
         const auto status=run(std::string("model.load ")+item.path);
         Require(scene.model->Builtin()==&item && scene.modelPosition==Scene::BuiltinStart,
                 "model picker selection");
         unchanged(beforeSwitch);
-        Require(scene.light.Center()==lightCenter && scene.floor.base==floorColor,"picker changed scene");
+        Require(scene.Light().Center()==lightCenter && scene.floor.base==floorColor,"picker changed scene");
         if (&item==&Model::Presets[1])
             Require(status.find("35634 triangles")!=std::string::npos &&
                     scene.model->Height()>.95f && scene.model->Height()<1.f,"teapot orientation");
@@ -735,11 +735,11 @@ void CheckShadows()
         if (result.starts_with("[ERROR]")) throw std::runtime_error(result);
         return result;
     };
-    Require(scene.light.shadowPoints==32,"default shadow points");
+    Require(scene.Light().shadowPoints==32,"default shadow points");
     run("material.ambient 0"); // These checks isolate the area light.
     int points=1;
     auto shot=[&](const char* file=nullptr) {
-        scene.light.shadowPoints=points;
+        scene.Light().shadowPoints=points;
         renderer.Render(scene,camera,W,H);
         auto pixels=ReadFrame();
         if (file) {
@@ -780,7 +780,7 @@ void CheckShadows()
     // The top edge lands at z = 2.5 + 5 * 1 / (2.5 - 1) = 5.83.
     auto checkBoard=[&](const char* what) {
         pair(on,off);
-        const float lx=scene.light.Center().x;
+        const float lx=scene.Light().Center().x;
         const auto project=[&](float x, float z) { return lx+(x-lx)*(z+2.5f)/5.f; };
         for (float z : {2.6f,3.f,4.f,5.f,5.75f})
             for (float x : {-.45f,0.f,.45f})
@@ -791,20 +791,20 @@ void CheckShadows()
         Require(at(0,1.8f)==1,what); // In front of the board.
     };
     checkBoard("board shadow edge");
-    scene.light.Seek(.25);
+    scene.Light().Seek(.25);
     camera.SetTarget({-2,0,4});
     checkBoard("shadow follows the light");
-    scene.light.Seek(0);
+    scene.Light().Seek(0);
     camera.SetTarget({0,0,4});
     for (int i=0;i<int(std::size(AreaLight::Names));++i) {
-        scene.light.SetShape(AreaLight::Shape(i));
+        scene.Light().SetShape(AreaLight::Shape(i));
         checkBoard(AreaLight::Names[i]);
     }
-    scene.light={};
-    scene.light.SetSize(4,1.5f);
-    scene.light.roll=30;
+    scene.Light()={};
+    scene.Light().SetSize(4,1.5f);
+    scene.Light().roll=30;
     checkBoard("light size and roll keep the center shadow");
-    scene.light={};
+    scene.Light()={};
     run("model.position 1.5 0 2.5");
     pair(on,off);
     Require(at(1.5f*1.5f,5)==0 && at(0,5)==1,"shadow follows the model");
@@ -849,8 +849,8 @@ void CheckShadows()
         run(std::string("model.load ")+path);
         run("model.scale "+scale);
         run("model.rotation 0 35 0");
-        scene.light.Seek(phase);
-        scene.light.SetIntensity(10);
+        scene.Light().Seek(phase);
+        scene.Light().SetIntensity(10);
         scene.post.exposure=3;
         scene.shadow.bias=bias;
         const float size=scene.modelScale;
@@ -863,7 +863,7 @@ void CheckShadows()
         const auto mesh=occluder(path);
         const auto frame=camera.Frame(float(W)/H);
         const auto inverse=frame.viewProjection.GetInverse();
-        const auto eye=camera.Position(), lamp=scene.light.Center();
+        const auto eye=camera.Position(), lamp=scene.Light().Center();
         int body=0, floor=0, shade=0, wrong=0, wrongBody=0;
         for (int y=6;y<H;y+=13) for (int x=6;x<W;x+=13) {
             const size_t i=4*(size_t(W)*y+x);
@@ -911,15 +911,15 @@ void CheckShadows()
         run("material.specular 0 0 0");
         run("post.tone linear");
         run("post.dither off");
-        scene.light.SetShape(shape);
-        scene.light.SetSize(width,height);
-        scene.light.Seek(phase);
+        scene.Light().SetShape(shape);
+        scene.Light().SetSize(width,height);
+        scene.Light().Seek(phase);
         camera=Camera{};
         camera.SetFov(50);
         camera.SetOrbit(0,70,9);
-        camera.SetTarget({-.3f*scene.light.Center().x,0,4});
+        camera.SetTarget({-.3f*scene.Light().Center().x,0,4});
         const auto mesh=occluder(path);
-        const auto corners=scene.light.GetCorners();
+        const auto corners=scene.Light().GetCorners();
         const auto inside=[&](float x, float y) {
             bool in=false;
             for (size_t i=0,j=corners.size()-1;i<corners.size();j=i++) {
@@ -934,7 +934,7 @@ void CheckShadows()
 #else
         constexpr int G=16;
 #endif
-        const auto c=scene.light.Center();
+        const auto c=scene.Light().Center();
         for (int i=0;i<G;++i) for (int j=0;j<G;++j) {
             const float x=c.x+width*((i+.5f)/G-.5f), y=c.y+height*1.34f*((j+.5f)/G-.5f);
             if (inside(x,y)) lamp.push_back({x,y,c.z});
@@ -943,7 +943,7 @@ void CheckShadows()
         const auto eye=camera.Position();
         // Brightest unclipped exposure.
         run("shadow.enabled off");
-        for (scene.light.SetIntensity(.5f);scene.light.Intensity()<9;scene.light.SetIntensity(scene.light.Intensity()*1.3f)) {
+        for (scene.Light().SetIntensity(.5f);scene.Light().Intensity()<9;scene.Light().SetIntensity(scene.Light().Intensity()*1.3f)) {
             const auto p=shot();
             if (*std::max_element(p.begin(),p.end(),[](auto a,auto b){return (a==255?0:a)<(b==255?0:b);})>235) break;
         }
@@ -1007,8 +1007,8 @@ void CheckShadows()
     run("model.load Assets/Models/Flute.obj");
     run("model.position 0 0 0");
     run("post.dither off");
-    scene.light.SetSize(4,4);
-    scene.light.SetIntensity(1.2f);
+    scene.Light().SetSize(4,4);
+    scene.Light().SetIntensity(1.2f);
     camera=Camera{};
     camera.SetFov(50);
     camera.SetOrbit(-60,35,3);
@@ -1071,9 +1071,9 @@ void CheckShadows()
     run(std::string("model.load ")+teapot);
     points=32;
     const auto first=shot();
-    scene.light.yaw=25;
+    scene.Light().yaw=25;
     Require(shot()!=first,"rotated light");
-    scene.light.yaw=0;
+    scene.Light().yaw=0;
     Require(shot()==first,"restored light");
     points=7; shot(); points=32;
     Require(shot()==first,"restored points");
@@ -1096,11 +1096,11 @@ void CheckShadows()
     camera=Camera{};
     camera.SetFov(40);
     points=32;
-    scene.light.SetIntensity(10);
+    scene.Light().SetIntensity(10);
     for (float scale : {1.f,3.f}) for (float size : {1.2f,.5f}) for (auto path : {"forward","deferred"}) {
         run("model.scale "+std::to_string(scale));
         scene.modelPosition=scale==1 ? Scene::BuiltinStart : cy::Vec3f(0,0,4.5f);
-        scene.light.SetSize(size,size);
+        scene.Light().SetSize(size,size);
         scene.post.exposure=(size<1 ? 3.f : 1.f)+(scale>1);
         const auto target=scene.modelPosition+cy::Vec3f(-.1f*scale,.03f*scale,0);
         camera.SetOrbit(-125,10,4);
@@ -1139,7 +1139,7 @@ void CheckShadows()
     // Grooves of an enlarged vase where every line to the light is blocked, but
     // light would graze the surface. No stripes of light may leak in.
     run(std::string("model.load ")+Model::Presets[0].path);
-    scene.light.SetSize(2.5f,2.5f);
+    scene.Light().SetSize(2.5f,2.5f);
     struct Groove { float scale, z, yaw, radius; cy::Vec3f target; float exposure; int left; };
     for (const auto& g : {Groove{4,4,-90,3,{-.5f,2,3.2f},2,0}, Groove{3,3,-70,4,{0,2.5f,3},1,400}})
         for (auto path : {"forward","deferred"}) {
@@ -1165,20 +1165,20 @@ void CheckShadows()
     camera.SetFov(50);
     camera.SetOrbit(41,27,8);
     camera.SetTarget({0,.4f,3.2f});
-    scene.light.SetIntensity(6);
+    scene.Light().SetIntensity(6);
     run("shadow.enabled off"); shot("shadow-off.rgba");
     run("shadow.reset"); shot("shadow-on.rgba");
-    scene.light.Seek(.15); shot("shadow-right.rgba");
-    scene.light.Seek(.85); shot("shadow-left.rgba");
-    scene.light.Seek(0);
+    scene.Light().Seek(.15); shot("shadow-right.rgba");
+    scene.Light().Seek(.85); shot("shadow-left.rgba");
+    scene.Light().Seek(0);
     for (int n : {4,16,32,64}) {
         points=n;
         shot(("soft-"+std::to_string(n)+".rgba").c_str());
     }
     points=32;
-    scene.light.SetSize(.5f,.5f); scene.light.SetIntensity(10); scene.post.exposure=3; shot("soft-small.rgba");
-    scene.light.SetSize(6,4); scene.light.SetIntensity(6); scene.post.exposure=-1; shot("soft-large.rgba");
-    scene.light.SetSize(2.5f,2.5f); scene.post.exposure=0;
+    scene.Light().SetSize(.5f,.5f); scene.Light().SetIntensity(10); scene.post.exposure=3; shot("soft-small.rgba");
+    scene.Light().SetSize(6,4); scene.Light().SetIntensity(6); scene.post.exposure=-1; shot("soft-large.rgba");
+    scene.Light().SetSize(2.5f,2.5f); scene.post.exposure=0;
     run("material.preset polished");
     for (float r : {.05f,.3f}) for (int n : {1,32,64}) {
         scene.floor.SetRoughness(r);
@@ -1206,16 +1206,16 @@ void CheckShadows()
     run("shadow.enabled off");
     run("shadow.bias 3.5");
     for (auto bad : {"light.points 0","light.points 65","light.points 2.5","light.points x"})
-        Require(parser.Execute(bad,camera,scene).starts_with("[ERROR]") && scene.light.shadowPoints==32,"bad point count");
+        Require(parser.Execute(bad,camera,scene).starts_with("[ERROR]") && scene.Light().shadowPoints==32,"bad point count");
     run("light.points 12");
     run("save shadow");
     run("shadow.reset");
-    Require(scene.light.shadowPoints==12,"shadow reset changed the light");
+    Require(scene.Light().shadowPoints==12,"shadow reset changed the light");
     run("light.reset");
-    Require(scene.light.shadowPoints==32,"light reset restores the points");
+    Require(scene.Light().shadowPoints==32,"light reset restores the points");
     Require(scene.shadow.enabled && scene.shadow.bias==2,"shadow defaults");
     run("load shadow");
-    Require(!scene.shadow.enabled && scene.shadow.bias==3.5f && scene.light.shadowPoints==12,"shadow preset");
+    Require(!scene.shadow.enabled && scene.shadow.bias==3.5f && scene.Light().shadowPoints==12,"shadow preset");
     run("light.reset");
     run("material.reset");
     run("post.reset");
@@ -1327,7 +1327,7 @@ void CheckPostProcessing()
     Require(after < before*.6, "dark gradient quantization");
 
     // If the light were clipped to 1 before exposure, 8 and 4 would look identical.
-    scene.light.SetIntensity(8);
+    scene.Light().SetIntensity(8);
     cmd("post.dither off");
     cmd("post.exposure -4");
     cmd("post.tone linear");
@@ -1337,7 +1337,7 @@ void CheckPostProcessing()
     Require(off[center]==212, "default lamp probe");
     auto code = [](float x) { return int(std::round(255*std::pow(x,1.f/2.2f))); };
     Require(std::abs(eight[center]-code(.5f))<=1, "HDR 8 at -4 EV");
-    scene.light.SetIntensity(4);
+    scene.Light().SetIntensity(4);
     Require(std::abs(shot()[center]-code(.25f))<=1, "HDR 4 at -4 EV");
     cmd("post.exposure -3");
     Require(std::abs(shot()[center]-eight[center])<=1, "exposure stop");
@@ -1345,7 +1345,7 @@ void CheckPostProcessing()
     Require(std::abs(shot()[center]-code(1.f/3))<=1, "Reinhard curve");
     cmd("post.tone aces");
     Require(std::abs(shot()[center]-code(.616307f))<=1, "ACES fit curve");
-    Require(scene.light.Intensity()==4 && cmd("post.reset").ends_with("dither=on"), "post reset");
+    Require(scene.Light().Intensity()==4 && cmd("post.reset").ends_with("dither=on"), "post reset");
     scene.floor.Select("wood");
     scene.post.dithering = false;
     const auto woodOff = shot("band-wood-off.rgba");
@@ -1354,7 +1354,7 @@ void CheckPostProcessing()
     Require(woodOff!=woodOn && woodOn==shot(), "static wood dither");
     for (size_t i=0; i<woodOn.size(); ++i)
         Require(std::abs(woodOn[i]-woodOff[i])<=1, "wood dither amplitude");
-    scene.light.SetIntensity(5);
+    scene.Light().SetIntensity(5);
     cmd("post.reset");
     shot("post-reinhard.rgba");
     cmd("post.tone aces");
@@ -1402,10 +1402,10 @@ void CheckFloors()
     run("light.size 3 3");
     for (auto key : AreaLight::Keys) {
         run(std::string("light.shape ")+key);
-        if (scene.light.shape==AreaLight::Shape::Ellipse) run("light.radii 1.7 0.94");
-        if (scene.light.shape==AreaLight::Shape::Triangle) run("light.size 3 2.8");
-        if (scene.light.shape==AreaLight::Shape::Polygon) run("light.sides 6");
-        if (scene.light.shape==AreaLight::Shape::Star) run("light.inner 0.62");
+        if (scene.Light().shape==AreaLight::Shape::Ellipse) run("light.radii 1.7 0.94");
+        if (scene.Light().shape==AreaLight::Shape::Triangle) run("light.size 3 2.8");
+        if (scene.Light().shape==AreaLight::Shape::Polygon) run("light.sides 6");
+        if (scene.Light().shape==AreaLight::Shape::Star) run("light.inner 0.62");
         const auto image=shot((std::string("shape-")+key).c_str());
         Require(image==shot(),"shape frame unstable");
     }
@@ -1452,15 +1452,15 @@ void CheckFloors()
         Require(back[y+480*4]<2,"back face must not radiate toward the camera");
     run("light.shape polygon");
     for (const auto cmd : {"light.sides 2","light.sides 33","light.sides 3.5"})
-        Require(parser.Execute(cmd,camera,scene).starts_with("[ERROR]") && scene.light.sides==6,
+        Require(parser.Execute(cmd,camera,scene).starts_with("[ERROR]") && scene.Light().sides==6,
                 "reject invalid polygon side count");
     run("light.sides 32");
     run("light.radius 5");
     run("light.rotation 20 25 42");
     shot("clipped");
     run("light.sweep on");
-    scene.light.Advance(2.);
-    Require(scene.light.Center().x==5 && scene.light.yaw==20 && scene.light.sides==32,"sweep and pose");
+    scene.Light().Advance(2.);
+    Require(scene.Light().Center().x==5 && scene.Light().yaw==20 && scene.Light().sides==32,"sweep and pose");
     run("reset");
     // With no fill, the floor behind the one-sided lamp must merge into the
     // background. Probe actual floor pixels (bottom-left origin), not the sky.
@@ -1676,7 +1676,7 @@ void CheckFloors()
     std::ofstream("framecheck-presets/ltc-old11.txt") << body << "0 3.5\n";
     run("light.points 7");
     run("load old11");
-    Require(!scene.shadow.enabled && scene.shadow.bias==3.5f && scene.light.shadowPoints==7,
+    Require(!scene.shadow.enabled && scene.shadow.bias==3.5f && scene.Light().shadowPoints==7,
             "LTC11 keeps the current point count");
     run("shadow.reset");
     run("light.points 32");
@@ -1848,26 +1848,26 @@ void CheckPanel()
     drag(120,258,120,258);
     const float step=ImGui::GetFrameHeightWithSpacing();
     drag(62,365+step,165,365+step);
-    Require(scene.light.Width() > 6 && camera.Yaw() == 0, "light slider or camera isolation");
+    Require(scene.Light().Width() > 6 && camera.Yaw() == 0, "light slider or camera isolation");
     drag(60,419+step,220,419+step);
-    Require(scene.light.Intensity()==10,"intensity slider maximum");
-    scene.light.SetIntensity(2);
+    Require(scene.Light().Intensity()==10,"intensity slider maximum");
+    scene.Light().SetIntensity(2);
     drag(60,473+step,220,473+step);
-    Require(scene.light.shadowPoints==AreaLight::MaxShadowPoints,"shadow points slider maximum");
+    Require(scene.Light().shadowPoints==AreaLight::MaxShadowPoints,"shadow points slider maximum");
     drag(60,473+step,8,473+step);
-    Require(scene.light.shadowPoints==1,"shadow points slider minimum");
-    scene.light.shadowPoints=32;
+    Require(scene.Light().shadowPoints==1,"shadow points slider minimum");
+    scene.Light().shadowPoints=32;
     const float rows=step+ImGui::GetTextLineHeightWithSpacing(); // The slider and its memory line.
     drag(52,500+step+rows,52,500+step+rows);
-    Require(scene.light.Sweeping(), "play sweep");
+    Require(scene.Light().Sweeping(), "play sweep");
     drag(60,473+step+rows,165,473+step+rows);
-    Require(!scene.light.Sweeping() && scene.light.Center().x < -3, "cycle slider");
+    Require(!scene.Light().Sweeping() && scene.Light().Center().x < -3, "cycle slider");
     drag(139,500+step+rows,139,500+step+rows);
-    Require(scene.light.Center().x == 0, "center light");
+    Require(scene.Light().Center().x == 0, "center light");
     drag(120,554+rows,180,554+rows);
-    Require(scene.light.yaw>40,"light yaw slider");
+    Require(scene.Light().yaw>40,"light yaw slider");
     drag(60,635+rows,60,635+rows);
-    Require(scene.light.yaw==0,"reset rotation");
+    Require(scene.Light().yaw==0,"reset rotation");
     // Scroll past the open shadow and SSAO groups: header, two titles, checkboxes, sliders and buttons.
     const float gap=ImGui::GetStyle().ItemSpacing.y;
     const auto scrollTo=[&](float y) {
@@ -1916,10 +1916,10 @@ void CheckPanel()
     press(true); press(false);
     move(800,400);
     for (int i=0;i<4;++i) frame();
-    Require(scene.light.shape==AreaLight::Shape::Star && scene.floor.preset=="polished","star demo menu");
+    Require(scene.Light().shape==AreaLight::Shape::Star && scene.floor.preset=="polished","star demo menu");
     capture("star-panel.rgba");
     drag(60,209,145,209);
-    Require(scene.light.innerRatio>.5f && scene.light.Radius()==1.5f,"star inner radius slider");
+    Require(scene.Light().innerRatio>.5f && scene.Light().Radius()==1.5f,"star inner radius slider");
     scene = {};
     camera = {};
     frame();
@@ -1990,7 +1990,7 @@ void CheckPanel()
     frame();
     io.AddKeyEvent(ImGuiKey_Enter,false);
     frame();
-    Require(scene.light.Width() == 4, "log command");
+    Require(scene.Light().Width() == 4, "log command");
     io.AddKeyEvent(ImGuiKey_W,true);
     frame();
     io.AddKeyEvent(ImGuiKey_W,false);
@@ -2388,13 +2388,13 @@ void CheckPanel()
     scene.ResetModelTransform();
     camera.SetOrbit(0,0,5.5f);
     camera.SetTarget(scene.ModelPose().center);
-    scene.light.SetIntensity(0);
+    scene.Light().SetIntensity(0);
     Renderer::Pick hole{480,270}, solid{480,205}, invalid{-1,9,true};
     renderer.Render(scene,camera,960,540,&hole);
     renderer.Render(scene,camera,960,540,&solid);
     renderer.Render(scene,camera,960,540,&invalid);
     Require(!hole.model && solid.model && !invalid.model,"pick unlit ring or hole");
-    scene.light.SetIntensity(6);
+    scene.Light().SetIntensity(6);
     point(250,120); paint();
     clickItem(mid.x,mid.y-69);
     point(0,-55);
@@ -2534,7 +2534,7 @@ void CheckPanelOrder()
         return std::vector<float>{f.Roughness(), f.metallic, f.f0, f.ambient, f.normalStrength, f.heightScale,
             f.tiling.x, f.tiling.y, f.offset.x, f.offset.y, f.albedoGain, float(f.pom), float(f.fresnel), float(f.refine),
             scene.modelScale, scene.modelRoughness, scene.modelPosition.x, scene.modelPosition.y, scene.modelRotation.x,
-            scene.modelTint.x, scene.light.Width(), scene.shadow.bias, scene.ssao.radius, scene.ssao.strength, scene.post.exposure};
+            scene.modelTint.x, scene.Light().Width(), scene.shadow.bias, scene.ssao.radius, scene.ssao.strength, scene.post.exposure};
     };
     const auto before = values();
     drag(row(group("Texture maps")), row(group("Surface relief"))-20);
@@ -2655,6 +2655,75 @@ void CheckDeferred()
     const auto first = frame(true);
     Require(first == frame(true), "first deferred frame after a resize");
     std::cout << "Deferred rendering checks passed." << std::endl;
+}
+
+// Several lights: every light is a pass that adds to the picture.
+void CheckLights()
+{
+    Renderer renderer;
+    Require(renderer.Initialize(), "lights renderer");
+    Camera camera;
+    Scene scene;
+    CommandParser commands("framecheck-presets");
+    auto run = [&](const std::string& line) {
+        Require(!commands.Execute(line,camera,scene).starts_with("[ERROR]"), "lights command");
+    };
+    auto frame = [&](Renderer::Pick* pick = nullptr) {
+        renderer.Render(scene,camera,960,540,pick);
+        Require(glGetError() == GL_NO_ERROR, "lights GL error");
+        return ReadFrame();
+    };
+    Require(scene.lights.size() == 1, "one light at the start");
+    run("model.load Assets/Models/utah_teapot.obj");
+    run("model.view");
+    run("light.sweep off");
+    run("light.intensity 4");
+    run("material.ambient 0.1");
+    run("shadow.enabled off"); // Only the first light has a shadow.
+    for (bool deferred : {false, true}) {
+        scene.deferred = deferred;
+        for (const char* shape : {"rectangle","star"}) {
+            run(std::string("light.shape ")+shape);
+            const auto one = frame();
+            // One light of 4 = 1 + 3. The ambient light must not count twice.
+            const auto light = scene.Light();
+            scene.lights.assign(2,light);
+            scene.lights[0].SetIntensity(1);
+            scene.lights[1].SetIntensity(3);
+            Renderer::Pick teapot{480,270};
+            const auto two = frame(&teapot);
+            Require(teapot.model, "picking with two lights");
+            // The two emitters lie in the same place and only one shows. Skip bright pixels.
+            int largest = 0;
+            long compared = 0;
+            for (size_t i=0; i<one.size(); ++i) {
+                if (one[i-i%4] == 255 || two[i-i%4] == 255 || one[i-i%4] > 200) continue;
+                largest = (std::max)(largest,std::abs(int(one[i])-int(two[i])));
+                ++compared;
+            }
+            std::cout << "Lights " << (deferred ? "deferred " : "forward ") << shape << ": max "
+                      << largest << " over " << compared/4 << " pixels" << std::endl;
+            Require(compared > 4*300000 && largest <= 1, "two lights add up to one");
+            // Removing the light must leave nothing behind.
+            scene.lights.assign(1,light);
+            Require(frame() == one, "one light again");
+        }
+    }
+    // Two different lights: neither may use the corners of the other one.
+    run("light.shape rectangle");
+    const auto left = scene.Light();
+    auto right = left;
+    right.Seek(.25);
+    right.SetShape(AreaLight::Shape::Star);
+    scene.lights = {left,right};
+    const auto ab = frame();
+    scene.lights = {right,left};
+    const auto ba = frame();
+    int largest = 0;
+    for (size_t i=0; i<ab.size(); ++i) largest = (std::max)(largest,std::abs(int(ab[i])-int(ba[i])));
+    scene.lights = {left};
+    Require(largest <= 1 && ab != frame(), "the order of the lights does not matter");
+    std::cout << "Light list checks passed." << std::endl;
 }
 
 // The gray SSAO picture: 255 = open, darker where something is close by.
@@ -2895,6 +2964,7 @@ int main(int argc, char** argv)
         CheckModel();
         CheckShadows();
         CheckDeferred();
+        CheckLights();
         CheckOcclusion();
         CheckPostProcessing();
         CheckPanel();

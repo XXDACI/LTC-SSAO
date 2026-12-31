@@ -48,15 +48,15 @@ void DebugOverlay::Draw(const Scene& scene, const Camera& camera, int windowWidt
     DrawString(x, y, "Area Light (LTC)");
     y -= line;
 
-    std::snprintf(buffer, sizeof(buffer), "Intensity (PageDown / PageUp): %.2f", scene.light.Intensity());
+    std::snprintf(buffer, sizeof(buffer), "Intensity (PageDown / PageUp): %.2f", scene.Light().Intensity());
     DrawString(x, y, buffer);
     y -= line;
 
-    std::snprintf(buffer, sizeof(buffer), "Width     (Left / Right): %.2f", scene.light.Width());
+    std::snprintf(buffer, sizeof(buffer), "Width     (Left / Right): %.2f", scene.Light().Width());
     DrawString(x, y, buffer);
     y -= line;
 
-    std::snprintf(buffer, sizeof(buffer), "Height    (Up / Down): %.2f", scene.light.Height());
+    std::snprintf(buffer, sizeof(buffer), "Height    (Up / Down): %.2f", scene.Light().Height());
     DrawString(x, y, buffer);
     y -= line;
 
@@ -80,7 +80,7 @@ void DebugOverlay::Draw(const Scene& scene, const Camera& camera, int windowWidt
 
     y -= 8.0f;
 
-    std::snprintf(buffer, sizeof(buffer), "Light X: %.2f", scene.light.Center().x);
+    std::snprintf(buffer, sizeof(buffer), "Light X: %.2f", scene.Light().Center().x);
     DrawString(x, y, buffer);
     y -= line;
 
