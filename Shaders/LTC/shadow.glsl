@@ -40,6 +40,7 @@ vec2 Spread(int n)
 float PatchVisibility(int i, vec3 P, vec3 face)
 {
     const int SEARCH = 8, FILTER = 16; // Constant counts, so the loops unroll.
+    const float MIN_WIDTH = 3.0; // Teeth stay visible at 2.
     mat4 lightMatrix = points[i].matrix;
     vec3 eye = points[i].eye.xyz;
     float range = (lightMatrix * vec4(P, 1.0)).w;
@@ -50,6 +51,13 @@ float PatchVisibility(int i, vec3 P, vec3 face)
     vec4 stepV = lightMatrix * vec4(patchV, 0.0);
     // Depth on the plane of the surface while the lookup moves sideways.
     vec2 tilt = vec2(dot(face, patchU), dot(face, patchV)) / dot(face, P - eye);
+    // Near a contact the edge is narrower than the texels of the map, which would
+    // show as teeth. Lookups then also move along the map, over MIN_WIDTH texels.
+    float texel = 2.0 * q.w / float(textureSize(shadowMaps, 0).x);
+    float patchTexels = min(length(stepU.xy), length(stepV.xy)) / texel;
+    mat3 rows = transpose(mat3(lightMatrix)); // Right and up of the light camera.
+    vec2 texelTilt = vec2(dot(face, normalize(rows[0])), dot(face, normalize(rows[1])))
+                   * points[i].eye.w * q.w / dot(face, P - eye);
     // Stored depth = A + B / distance.
     float B = (lightMatrix * vec4(eye, 1.0)).z;
     float A = (q.z - B) / q.w;
@@ -58,11 +66,14 @@ float PatchVisibility(int i, vec3 P, vec3 face)
     // Edge width = piece of light * k, k = surface to blocker / blocker to light.
     // Search as wide as the nearest possible blocker needs, then average k.
     float widest = max((-1.0 - A) / own - 1.0, 0.0);
+    float extra = max(MIN_WIDTH - widest * patchTexels, 0.0);
     float sum = 0.0, blockers = 0.0, ahead = widest;
     for (int j = 0; j < SEARCH; ++j) {
         vec2 s = j == 0 ? vec2(0.0) : widest * Spread(i * SEARCH + j);
+        vec2 e = j == 0 ? vec2(0.0) : extra * Spread(i * SEARCH + (7 * j + 3) % SEARCH);
         vec4 p = q + s.x * stepU + s.y * stepV;
-        float limit = min(A + B * max(1.0 + dot(tilt, s), 0.0) / p.w, 1.0); // 1: nothing drawn there.
+        p.xy += texel * e;
+        float limit = min(A + B * max(1.0 + dot(tilt, s) + dot(texelTilt, e), 0.0) / p.w, 1.0); // 1: nothing drawn there.
         float depth = 2.0 * texture(shadowDepth, vec3(p.xy / p.w * 0.5 + 0.5, float(i))).r - 1.0;
         if (depth < limit) {
             float k = max((depth - A) / own - 1.0, 0.0);
@@ -78,11 +89,14 @@ float PatchVisibility(int i, vec3 P, vec3 face)
     float k = 0.8 * sum / blockers;
     // A blocker much closer than the average touches the surface. Keep that edge sharp.
     k = mix(min(ahead, k), k, smoothstep(0.2, 0.6, ahead / max(k, 1e-6)));
+    extra = max(MIN_WIDTH - k * patchTexels, 0.0);
     float lit = 0.0;
     for (int j = 0; j < FILTER; ++j) {
         vec2 s = k * Spread(i * FILTER + j);
+        vec2 e = extra * Spread(i * FILTER + (7 * j + 3) % FILTER);
         vec4 p = q + s.x * stepU + s.y * stepV;
-        float limit = A + B * max(1.0 + dot(tilt, s), 0.0) / p.w;
+        p.xy += texel * e;
+        float limit = A + B * max(1.0 + dot(tilt, s) + dot(texelTilt, e), 0.0) / p.w;
         lit += texture(shadowMaps, vec4(p.xy / p.w * 0.5 + 0.5, float(i), min(limit * 0.5 + 0.5, 1.0)));
     }
     return lit / float(FILTER);

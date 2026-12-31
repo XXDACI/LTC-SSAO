@@ -10,6 +10,7 @@
 #include "Debug/DebugConsole.h"
 #include <Windows.h>
 #include <GL/freeglut.h>
+#include <array>
 #include <cmath>
 #include <fstream>
 #include <iostream>
@@ -1083,6 +1084,57 @@ void CheckShadows()
     run(std::string("model.load ")+torus); shot();
     run(std::string("model.load ")+teapot);
     Require(shot()==first,"restored model");
+    points=1;
+
+    // Under the foot the edge is narrower than a texel of the depth map. It must
+    // stay a smooth curve there, also with a small light and an enlarged model.
+    scene={};
+    scene.floor.ambient=0;
+    scene.post.dithering=false;
+    run("ssao.enabled off");
+    run(std::string("model.load ")+teapot);
+    camera=Camera{};
+    camera.SetFov(40);
+    points=32;
+    scene.light.SetIntensity(10);
+    for (float scale : {1.f,3.f}) for (float size : {1.2f,.5f}) for (auto path : {"forward","deferred"}) {
+        run("model.scale "+std::to_string(scale));
+        scene.modelPosition=scale==1 ? Scene::BuiltinStart : cy::Vec3f(0,0,4.5f);
+        scene.light.SetSize(size,size);
+        scene.post.exposure=(size<1 ? 3.f : 1.f)+(scale>1);
+        const auto target=scene.modelPosition+cy::Vec3f(-.1f*scale,.03f*scale,0);
+        camera.SetOrbit(-125,10,4);
+        camera.SetTarget(target);
+        camera.SetPosition(target+(camera.Position()-target)*(.2f*scale)); // Closer than an orbit.
+        run(std::string("render.path ")+path);
+        const auto pixels=shot(scale==1 && size<1 ? "foot.rgba" : nullptr);
+        // Height of the edge in each column, coming up from the bright floor.
+        std::array<double,W> edge{};
+        for (int x=288; x<=712; ++x) {
+            const auto green=[&](int y) { return double(pixels[4*(size_t(W)*y+x)+1]); };
+            double bright=0;
+            int y=0;
+            for (; y<350; ++y) {
+                bright=(std::max)(bright,green(y));
+                if (green(y)<.15*bright) break;
+            }
+            Require(bright>60 && y>0 && y<350,"no shadow edge under the foot");
+            edge[x]=y-(.15*bright-green(y))/(green(y-1)-green(y));
+        }
+        // Teeth = distance from the parabola that fits 25 columns best.
+        double teeth=0;
+        for (int x=300; x<=700; ++x) {
+            double s2=0,s4=0,b0=0,b2=0;
+            for (int i=-12; i<=12; ++i) {
+                s2+=i*i; s4+=double(i*i)*(i*i); b0+=edge[x+i]; b2+=edge[x+i]*i*i;
+            }
+            const double d=edge[x]-(b0*s4-b2*s2)/(25*s4-s2*s2);
+            teeth+=d*d;
+        }
+        teeth=std::sqrt(teeth/401);
+        std::cout<<"Foot shadow, scale "<<scale<<", light "<<size<<", "<<path<<": "<<teeth<<" pixels off a smooth edge"<<std::endl;
+        Require(teeth<.13,"teeth on the edge of a contact shadow");
+    }
     points=1;
 
     // Pictures for the documentation.
