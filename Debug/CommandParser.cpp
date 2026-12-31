@@ -36,7 +36,7 @@ constexpr Command commands[] = {
     {"shadow.info"}, {"shadow.reset"}, {"shadow.enabled", "[on|off]", 1}, {"shadow.bias", "[0..10]", 1},
     {"ssao.info"}, {"ssao.reset"}, {"ssao.enabled", "[on|off]", 1},
     {"ssao.radius", "[0.1..2]", 1}, {"ssao.strength", "[0..4]", 1},
-    {"light.list"}, {"light.add"}, {"light.remove"}, {"light.select", "[1..4]", 1},
+    {"light.list"}, {"light.preset", "[warm-cool|orange-blue]", 1}, {"light.add"}, {"light.remove"}, {"light.select", "[1..4]", 1},
     {"light.enabled", "[on|off]", 1}, {"light.position", "[x y z]", 3},
     {"light.info"}, {"light.reset"}, {"light.demo"},
     {"light.shape","[rectangle|disk|ellipse|triangle|polygon|star]",1},
@@ -607,7 +607,11 @@ std::string CommandParser::Execute(const std::string& line, Camera& camera, Scen
         else if (!args.empty()) {
             using Shape=AreaLight::Shape;
             const auto angle=[&](int i){ return Number(args[i],-180,180); };
-            if (name=="light.select") scene.selected=Whole(args[0],1,int(scene.lights.size()))-1;
+            if (name=="light.preset") {
+                const auto* pair=std::find(std::begin(Scene::PairKeys),std::end(Scene::PairKeys),args[0]);
+                if (pair==std::end(Scene::PairKeys)) throw std::invalid_argument("Expected warm-cool or orange-blue.");
+                scene.SetLightPair(int(pair-Scene::PairKeys),camera.Position());
+            } else if (name=="light.select") scene.selected=Whole(args[0],1,int(scene.lights.size()))-1;
             else if (name=="light.enabled") light.enabled=Flag(args[0]);
             else if (name=="light.position") {
                 const auto part=[&](int i){ return Number(args[i],-AreaLight::MaxPosition,AreaLight::MaxPosition); };

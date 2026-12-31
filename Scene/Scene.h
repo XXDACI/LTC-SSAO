@@ -79,6 +79,36 @@ struct Scene {
         selected = 0;
         return lights.front();
     }
+    // Two lights behind the model, one on each side as the viewer sees it, both aimed at it.
+    // Seen from above, the three form a triangle. Distances and sizes follow the model.
+    static constexpr const char* PairNames[] = {"Warm / cool","Orange / blue"};
+    static constexpr const char* PairKeys[] = {"warm-cool","orange-blue"};
+    void SetLightPair(int kind, const cy::Vec3f& viewer) {
+        constexpr float degree = 3.14159265f/180;
+        constexpr float limit = AreaLight::MaxPosition;
+        const bool vivid = kind == 1;
+        const auto center = model ? ModelPose().center : ModelStart+cy::Vec3f(0.f,1.f,0.f);
+        const float unit = model ? model->Radius()*modelScale : 1.3f;
+        const float front = std::atan2(viewer.x-center.x,viewer.z-center.z);
+        lights.assign(2,AreaLight{});
+        selected = 0;
+        for (int i=0; i<2; ++i) {
+            auto& light = lights[i];
+            // 110 degrees away from the viewer, so 20 degrees behind the model.
+            const float angle = front+(i ? 110 : -110)*degree;
+            const auto spot = center+cy::Vec3f(2.3f*std::sin(angle),.95f,2.3f*std::cos(angle))*unit;
+            light.position = {std::clamp(spot.x,-limit,limit),std::clamp(spot.y,-limit,limit),std::clamp(spot.z,-limit,limit)};
+            const auto aim = center-light.position;
+            light.yaw = std::atan2(aim.x,aim.z)/degree;
+            light.pitch = std::atan2(-aim.y,std::hypot(aim.x,aim.z))/degree;
+            light.shadowPoints = NewShadowPoints;
+            if (vivid && i) light.SetShape(AreaLight::Shape::Disk);
+            light.SetSize((vivid && i ? 1.6f : 1.2f)*unit,1.6f*unit);
+            light.SetIntensity(vivid ? 10.f : 8.f);
+        }
+        lights[0].color = vivid ? cy::Vec3f(1.f,.3f,.05f) : cy::Vec3f(1.f,.62f,.3f);
+        lights[1].color = vivid ? cy::Vec3f(.1f,.32f,1.f) : cy::Vec3f(.3f,.58f,1.f);
+    }
     Material floor;
     PostSettings post;
     ShadowSettings shadow;

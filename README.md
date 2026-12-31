@@ -32,9 +32,20 @@ Pop-Location
 - **Position** 拖动 X、Y、Z 移动灯，范围 −50 到 50。Play sweep 以这个位置为中心来回走。
 - **Reset light** 只重置选中的灯，回到没有别的灯的地方。三个 demo 会把灯换回一盏。
 
+![左边 Warm / cool，右边 Orange / blue](Docs/Phase15/pairs.jpg)
+
+**一点就摆好**。**Warm / cool** 是暖黄和淡蓝两盏长方形灯，**Orange / blue** 是橙色长方形灯和蓝色圆灯。两盏灯站在模型的左后和右后，都对着模型，三者成三角形，每盏 16 个影子点。
+
+- 点一下会换掉现在所有的灯，相机、模型、地板和其他设置都不动。
+- 左和右按点按钮时的镜头算。镜头转到另一边以后，再点一次就重新摆好。
+- 距离和大小跟着模型。灯最大 10，最远 50，所以花瓶放大到 4 倍以上时，灯相对变小。
+- 没有模型时，围着平常放模型的地方摆。
+
 Debug Log 里也能用：
 
 ```
+light.preset warm-cool
+light.preset orange-blue
 light.list
 light.add
 light.select 2
@@ -67,6 +78,8 @@ light.remove
 - 四个方向各放一盏，全开的画面等于四张单灯画面相加，影子也算在内，最多差 1.3 级（满分 255）。
 - 亮度 4 的一盏拆成 1 和 3 的两盏，最多差 1 级。交换两盏不同的灯，也最多差 1 级。
 - 关掉一盏灯和没有这盏灯逐字节相同。删掉中间一盏后，其余的影子不会错位。
+
+CheckControls 从 8 个方向摆两种灯，模型用三种大小，检查灯在左后和右后、对着模型、不碰到地板。CheckCommands 检查摆灯只换灯，存进预设再读回来一样。
 
 CheckCommands 存取 4 盏不同的灯，再把文件从不同的地方切断或改坏，都会报错并保持原来的灯。
 
@@ -539,6 +552,7 @@ load wide
 | --- | --- |
 | `help` / `info` / `history` | 查看命令、全部参数或最近 32 条输入 |
 | `light.list` / `light.add` / `light.remove` | 列出所有的灯，加一盏，删掉选中的一盏。最多 4 盏，最少 1 盏 |
+| `light.preset` | 换成两盏摆好的灯，warm-cool 或 orange-blue |
 | `light.select` | 选中第几盏灯，从 1 数起。其余 light 命令只改选中的灯 |
 | `light.enabled` / `light.position` | on 或 off 开关选中的灯。位置 X、Y、Z 各为 -50 到 50，如 `light.position 2.8 2.4 2` |
 | `light.width` / `light.height` / `light.size` | 宽、高各为 0.2 到 10。一次设置两个值可用 `light.size 4 2` |

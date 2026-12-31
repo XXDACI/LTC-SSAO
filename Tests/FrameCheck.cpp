@@ -63,6 +63,35 @@ void CheckControls()
     scene.Light().position = {1,3,-4};
     scene.Light().Seek(.25);
     Require(scene.Light().Center() == cy::Vec3f(6,3,-4), "the sweep swings around the position");
+    // The ready-made pairs stand behind the target, one on each side, and look at it.
+    const auto model = Model::Load(Model::Presets[0].path);
+    for (float scale : {0.f, 1.f, 3.f}) for (int kind : {0,1}) for (int turn=0; turn<8; ++turn) {
+        scene = {};
+        if (scale > 0) {
+            scene.model = model;
+            scene.modelScale = scale;
+            scene.modelPosition = {4,1,-6};
+        }
+        const auto target = scene.model ? scene.ModelPose().center : cy::Vec3f(0,1,2);
+        const float a = turn*.785398f+.1f;
+        const cy::Vec3f front(std::sin(a),0,std::cos(a)), side(std::cos(a),0,-std::sin(a));
+        scene.SetLightPair(kind,target+front*20.f+cy::Vec3f(0,5,0));
+        Require(scene.lights.size() == 2 && scene.selected == 0, "two lights");
+        const auto left = scene.lights[0].Center()-target, right = scene.lights[1].Center()-target;
+        Require(left.Dot(side) < -1 && right.Dot(side) > 1 && left.Dot(front) < 0 && right.Dot(front) < 0 && left.y > 0,
+                "left and right behind the target");
+        Require(std::abs(left.Length()-right.Length()) < .01f, "same distance");
+        for (const auto& l : scene.lights) {
+            const auto c = l.GetCorners();
+            const auto facing = (c[1]-l.Center()).Cross(c[0]-l.Center()).GetNormalized();
+            Require(facing.Dot((target-l.Center()).GetNormalized()) > .9999f && l.enabled && l.shadowPoints == 16, "aimed at the target");
+            for (const auto& p : c) Require(p.y > 0, "above the floor");
+        }
+    }
+    scene.modelScale = 100;
+    scene.SetLightPair(0,{0,5,20});
+    for (const auto& l : scene.lights) for (int i=0; i<3; ++i)
+        Require(std::abs(l.position[i]) <= AreaLight::MaxPosition, "a pair stays inside the limits");
     // The list never gets empty or too long, and new lights do not hide in each other.
     scene = {};
     Require(!scene.RemoveLight(), "the last light stays");
@@ -288,6 +317,19 @@ void CheckCommands()
         std::ofstream("framecheck-presets/ltc-badlight.txt") << broken.replace(at,std::strlen(good),bad);
         Require(run("load badlight").starts_with("[ERROR]") && run("light.list") == many, "bad light list");
     }
+    // The ready-made pairs replace all lights and nothing else.
+    const auto rest = [&] { return run("camera.info")+run("material.info")+run("shadow.info")+run("post.info")+run("ssao.info"); };
+    const auto untouched = rest();
+    Require(run("light.preset neon").starts_with("[ERROR]") && run("light.list") == many, "unknown pair");
+    Require(run("light.preset warm-cool").ends_with("light=1/2") && scene.lights[1].shape == AreaLight::Shape::Rectangle, "warm and cool");
+    Require(run("light.preset orange-blue").ends_with("light=1/2") && scene.lights[1].shape == AreaLight::Shape::Disk, "orange and blue");
+    Require(rest() == untouched, "a pair changes only the lights");
+    const auto pair = run("light.list");
+    run("save pair");
+    run("light.preset warm-cool");
+    run("load pair");
+    Require(run("light.list") == pair, "a pair survives a preset");
+    run("load lights");
     run("light.select 2");
     run("light.remove");
     Require(scene.lights.size() == 3 && !scene.Light().enabled && scene.Light().sides == 9, "remove command");
@@ -1924,8 +1966,8 @@ void CheckPanel()
     drag(22,258,22,258);
     drag(120,258,120,258);
     const float step=ImGui::GetFrameHeightWithSpacing();
-    // The list: one row per light and a row of buttons.
-    const float listY=365, listHeight=2*step;
+    // The list: one row per light, a row of buttons and a row of ready-made pairs.
+    const float listY=365, listHeight=3*step;
     const auto click=[&](float x, float y) { drag(x,y,x,y); };
     click(50,listY+step); // Add light
     Require(scene.lights.size()==2 && scene.selected==1,"add light button");
@@ -1942,6 +1984,15 @@ void CheckPanel()
     Require(scene.lights.size()==4,"add button at the limit");
     for (int i=3; i>=0; --i) click(130,listY+(i+1)*step); // Delete light
     Require(scene.lights.size()==1 && scene.selected==0 && scene.Light().enabled,"delete light button");
+    const auto standing=camera.Position();
+    click(50,listY+2*step); // Warm / cool
+    Require(scene.lights.size()==2 && scene.lights[1].shape==AreaLight::Shape::Rectangle,"warm and cool button");
+    click(150,listY+3*step); // Orange / blue, one row lower with two lights
+    Require(scene.lights.size()==2 && scene.lights[1].shape==AreaLight::Shape::Disk &&
+            camera.Position()==standing,"orange and blue button");
+    capture("pair-panel.rgba");
+    scene.lights.assign(1,AreaLight{});
+    frame();
     const float size=365+step+listHeight;
     drag(62,size,165,size);
     Require(scene.Light().Width() > 6 && camera.Yaw() == 0, "light slider or camera isolation");

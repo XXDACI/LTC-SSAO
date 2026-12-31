@@ -170,9 +170,14 @@ void LightList(Scene& scene)
     ImGui::EndDisabled();
 }
 
-void LightControls(Scene& scene)
+void LightControls(Scene& scene, const Camera& camera)
 {
     LightList(scene);
+    for (int i=0; i<int(std::size(Scene::PairNames)); ++i) {
+        if (i) ImGui::SameLine();
+        if (ImGui::Button(Scene::PairNames[i])) scene.SetLightPair(i,camera.Position());
+        ImGui::SetItemTooltip("Replaces all lights with two behind the model, left and right from here.");
+    }
     auto& light=scene.Light();
     const bool shadows=scene.shadow.enabled;
     using Shape=AreaLight::Shape;
@@ -735,7 +740,7 @@ void ControlPanel::Section(const std::string& name, int slot, Scene& scene, Came
     order_.Title(PanelOrder::Sections, slot);
     if (!open) return;
     if (name == "Camera") CameraControls(camera, showTiming_);
-    else if (name == "Area Light") LightControls(scene);
+    else if (name == "Area Light") LightControls(scene, camera);
     else if (name == "Shadows & AO") DarkControls(scene, order_);
     else if (name == "Floor Material") {
         const auto update = MaterialControls(scene.floor, order_);
