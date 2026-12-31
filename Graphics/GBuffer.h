@@ -4,7 +4,7 @@
 // What the camera sees, stored per pixel: base color and metallic, world normal,
 // roughness with AO, F0 and the surface id. gbuffer.glsl packs and unpacks them.
 // The depth and the HDR color belong to the target passed to Resize.
-// SSAO adds two more, how open each pixel is to ambient light, raw and blurred.
+// SSAO adds two more, how open each pixel is to ambient light. The blur goes back and forth.
 class GBuffer {
 public:
     GBuffer() = default;
@@ -17,8 +17,8 @@ public:
     void BindSurfaces() const { glBindFramebuffer(GL_FRAMEBUFFER, surfaces_); }
     // No depth attached, because the light pass reads that texture.
     void BindLight() const { glBindFramebuffer(GL_FRAMEBUFFER, light_); }
-    void BindOcclusion(bool blurred) const { glBindFramebuffer(GL_FRAMEBUFFER, occlusion_[blurred]); }
-    GLuint Occlusion(bool blurred) const { return textures_[Count+blurred]; }
+    void BindOcclusion(int i) const { glBindFramebuffer(GL_FRAMEBUFFER, occlusion_[i]); }
+    GLuint Occlusion(int i) const { return textures_[Count+i]; }
     // Base, normal, material and depth on four consecutive units.
     void BindTextures(int firstUnit) const;
 

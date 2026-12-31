@@ -2640,16 +2640,19 @@ void CheckOcclusion()
     for (size_t i=0; i<gray.size(); i+=4)
         Require(gray[i] == gray[i+1] && gray[i] == gray[i+2] && gray[i+3] == 255, "the view is gray");
     Require(gray != picture && !isWhite(gray), "the view shows occlusion");
-    // The blur removes the 4 x 4 dots. They make each pixel differ from the mean of its neighbors.
-    double grain = 0;
-    int pixels = 0;
-    for (size_t i=4; i+4<gray.size(); i+=4) {
-        if (gray[i-4] == 255 || gray[i] == 255 || gray[i+4] == 255) continue;
-        grain += std::abs(gray[i]-(gray[i-4]+gray[i+4])*.5);
-        ++pixels;
+    // Dots make a pixel differ from the mean of its neighbors. Hard outlines of single
+    // samples do the same to pixels a few steps away.
+    for (const auto& [span,limit] : {std::pair{4,1.},std::pair{12,3.5}}) {
+        double grain = 0;
+        int pixels = 0;
+        for (size_t i=span; i+span<gray.size(); i+=4) {
+            if (gray[i-span] == 255 || gray[i] == 255 || gray[i+span] == 255) continue;
+            grain += std::abs(gray[i]-(gray[i-span]+gray[i+span])*.5);
+            ++pixels;
+        }
+        std::cout << "Occlusion grain " << span/4 << " apart: " << grain/pixels << std::endl;
+        Require(pixels > 1000 && grain/pixels < limit, "dots or steps in the occlusion");
     }
-    std::cout << "Occlusion grain: " << grain/pixels << std::endl;
-    Require(pixels > 1000 && grain/pixels < 1.5, "dots in the occlusion");
     Renderer::Pick pick{480,270};
     renderer.Render(scene,camera,960,540,&pick);
     Require(pick.model, "picking in the occlusion view");

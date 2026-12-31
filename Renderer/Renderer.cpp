@@ -293,15 +293,19 @@ void Renderer::Render(const Scene& scene, const Camera& camera, int width, int h
         // SSAO, before the emitter joins the depth. It would darken the floor.
         // Skipped when nothing would change: no ambient light, or only the flat floor.
         const bool occlusion = scene.ssao.enabled && scene.model && scene.floor.ambient > 0;
-        if (occlusion || showOcclusion) for (bool blurred : {false, true}) {
-            auto& program = blurred ? blur_ : ssao_;
+        // Count, blur along x, blur along y. Two textures take turns, the first ends up with the result.
+        if (occlusion || showOcclusion) for (int pass : {0, 1, 2}) {
+            auto& program = pass ? blur_ : ssao_;
             BindGBuffer(program, frame);
             program["radius"] = scene.ssao.radius*scene.modelScale;
-            if (blurred) program["strength"] = scene.ssao.strength;
-            gbuffer_.BindOcclusion(blurred);
+            if (pass) {
+                program["vertical"] = int(pass == 2);
+                program["strength"] = pass == 2 ? scene.ssao.strength : 1.f;
+            }
+            gbuffer_.BindOcclusion(pass % 2);
             fullScreen_.Draw();
-            glActiveTexture(GL_TEXTURE0+OcclusionUnit); // The blur reads the first one, the light the second.
-            glBindTexture(GL_TEXTURE_2D, gbuffer_.Occlusion(blurred));
+            glActiveTexture(GL_TEXTURE0+OcclusionUnit); // The next pass reads it, then the light.
+            glBindTexture(GL_TEXTURE_2D, gbuffer_.Occlusion(pass % 2));
             glActiveTexture(GL_TEXTURE0);
         }
 
@@ -346,7 +350,7 @@ void Renderer::Render(const Scene& scene, const Camera& camera, int width, int h
     post_["ditherOutput"] = int(scene.post.dithering);
     post_["gray"] = int(showOcclusion);
     glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, showOcclusion ? gbuffer_.Occlusion(true) : hdr_.Color());
+    glBindTexture(GL_TEXTURE_2D, showOcclusion ? gbuffer_.Occlusion(0) : hdr_.Color());
     fullScreen_.Draw();
     glBindTexture(GL_TEXTURE_2D, 0);
     glEnable(GL_DEPTH_TEST);

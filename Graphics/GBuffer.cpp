@@ -56,9 +56,9 @@ bool GBuffer::Resize(int width, int height, GLuint hdrColor, GLuint depth)
     BindLight();
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, hdrColor, 0);
     ready = ready && glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
-    for (int blurred = 0; blurred < 2; ++blurred) {
-        BindOcclusion(blurred);
-        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, Occlusion(blurred), 0);
+    for (int i = 0; i < 2; ++i) {
+        BindOcclusion(i);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, Occlusion(i), 0);
         ready = ready && glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
     }
     glBindFramebuffer(GL_FRAMEBUFFER, 0);

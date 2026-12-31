@@ -108,7 +108,8 @@
 ## Phase 14
 
 - [x] 第一步，SSAO 乘进环境光，灯直接照的光不动。模型加载后自动生效。[操作指南](README.md#phase-14--ssao-乘进环境光) · [前后对比](Docs/Phase14/ssao.jpg)
-- [x] 第二步，开关、Radius 和 Strength 滑条，ssao 命令和 LTC13 预设。用不上时自动跳过，茶壶和花瓶多花 0.7 到 1.1 ms。[滑条效果](Docs/Phase14/sliders.jpg) · [面板](Docs/Phase14/panel.png)
+- [x] 第二步，开关、Radius 和 Strength 滑条，ssao 命令和 LTC13 预设。用不上时自动跳过，茶壶和花瓶当时多花 0.7 到 1.1 ms。[滑条效果](Docs/Phase14/sliders.jpg) · [面板](Docs/Phase14/panel.png)
+- [x] 第三步，暗处平滑。点从 16 个加到 32 个，高低和远近错开，抹平加宽并拆成横竖两次，壶底不再有一道一道的棱。茶壶和花瓶共多花 1.0 到 1.7 ms。[前后对比](Docs/Phase14/steps.jpg)
 
 ## Phase 19
 

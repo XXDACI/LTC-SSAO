@@ -9,11 +9,16 @@ out float openness;
 #include "../LTC/surface.glsl"
 #include "../LTC/gbuffer.glsl"
 
-const int SAMPLES = 16;
+const int SAMPLES = 32;
 uniform float radius; // How far to look, in world units.
 
-// Neighbors turn their samples by different angles. Every 4 x 4 pixels repeat.
-const int TURN[16] = int[16](0,8,2,10, 12,4,14,6, 3,11,1,9, 15,7,13,5);
+// Neighbors use different samples. Every 8 x 8 pixels repeat. Each 4 x 4 block
+// already covers all directions evenly (Bayer order, 0 to 63).
+int Order(ivec2 p)
+{
+    int x = p.x ^ p.y, y = p.y;
+    return (x & 1) << 5 | (y & 1) << 4 | (x & 2) << 2 | (y & 2) << 1 | (x & 4) >> 1 | (y & 4) >> 2;
+}
 
 void main()
 {
@@ -29,16 +34,19 @@ void main()
     vec3 B = cross(N, T);
 
     // One pixel covers this much depth. The stored depth cannot be finer than that.
-    float slope = max(dot(N, normalize(-P)), 0.05);
-    float allow = 0.02 * radius + 2.0 * halfView.y / size.y * -P.z / slope;
-    float turn = float(TURN[(pixel.y & 3) * 4 + (pixel.x & 3)]) / 16.0;
+    float slope = max(dot(N, normalize(-P)), 0.02);
+    float pixelDepth = 2.0 * halfView.y / size.y * -P.z / slope;
+    // The height and distance shift too. Otherwise each sample would draw its own hard outline.
+    float order = float(Order(pixel));
+    float turn = order / 64.0;
+    vec2 shift = fract((order + 0.5) * vec2(0.7548777, 0.5698403));
 
     float blocked = 0.0;
     for (int i = 0; i < SAMPLES; ++i) {
-        // Spread evenly over a half sphere on the surface, at mixed distances.
-        float up = (float(i) + 0.5) / float(SAMPLES);
+        // Spread evenly over a half sphere on the surface, at mixed distances (golden ratio steps).
+        float up = (float(i) + shift.x) / float(SAMPLES);
         float angle = 6.2831853 * (float(i) * 0.61803399 + turn);
-        float reach = 0.1 + 0.9 * (float((i * 7) % SAMPLES) + 0.5) / float(SAMPLES);
+        float reach = 0.1 + 0.9 * fract((float(i) + shift.y) * 0.7548777);
         vec3 side = sqrt(1.0 - up * up) * (cos(angle) * T + sin(angle) * B);
         vec3 S = P + radius * reach * (side + up * N);
         if (S.z > -clipPlanes.x) continue; // Behind the camera.
@@ -46,6 +54,8 @@ void main()
         ivec2 where = ivec2(floor((S.xy / (-S.z * halfView) * 0.5 + 0.5) * size));
         if (any(lessThan(where, ivec2(0))) || any(greaterThanEqual(where, ivec2(size)))) continue;
         float seen = -ViewPosition(vec2(where) + 0.5, size, texelFetch(gDepth, where, 0).r).z;
+        // That depth grows with the square of the distance along the same surface.
+        float allow = 0.02 * radius + pixelDepth * (S.z * S.z) / (P.z * P.z);
         // Something nearer than the sample hides it. Ignore things far in front of P.
         if (seen < -S.z - allow)
             blocked += 1.0 - smoothstep(radius, 2.0 * radius, -P.z - seen);
