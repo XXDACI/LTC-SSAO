@@ -217,9 +217,11 @@ void WriteLights(std::ostream& file, const std::vector<AreaLight>& lights)
              << l.color.x << ' ' << l.color.y << ' ' << l.color.z << ' ' << l.shadowPoints << '\n';
         WriteShape(file,l);
     }
+    // Since LTC15.
+    for (const auto& l : lights) file << std::quoted(l.name) << '\n';
 }
 
-void ReadLights(std::istream& file, std::vector<AreaLight>& lights)
+void ReadLights(std::istream& file, std::vector<AreaLight>& lights, bool names)
 {
     int count;
     if (!(file >> count) || count < 1 || count > Scene::MaxLights)
@@ -242,6 +244,11 @@ void ReadLights(std::istream& file, std::vector<AreaLight>& lights)
         ReadPoints(file,l);
         ReadShape(file,l);
     }
+    if (names) for (auto& l : lights) {
+        if (!((file >> std::ws).peek() == '"' && file >> std::quoted(l.name)) || l.name.size() > AreaLight::MaxName ||
+            std::ranges::any_of(l.name,[](unsigned char c) { return c < 32; }))
+            throw std::runtime_error("Invalid light name.");
+    }
 }
 
 void Save(const fs::path& path, const Camera& camera, const Scene& scene)
@@ -250,7 +257,7 @@ void Save(const fs::path& path, const Camera& camera, const Scene& scene)
     std::ofstream file(path);
     const auto& light = scene.lights.front();
     file << std::setprecision(std::numeric_limits<float>::max_digits10);
-    file << "LTC14\n" << light.Width() << ' ' << light.Height() << ' '
+    file << "LTC15\n" << light.Width() << ' ' << light.Height() << ' '
          << light.Intensity() << ' ' << scene.floor.Roughness() << '\n'
          << camera.Yaw() << ' ' << camera.Pitch() << ' ' << camera.Radius() << '\n'
          << camera.Position().x << ' ' << camera.Position().y << ' ' << camera.Position().z
@@ -281,7 +288,7 @@ std::string Load(const fs::path& path, Camera& camera, Scene& scene)
     std::string tag;
     float w, h, intensity, roughness, yaw, pitch, radius;
     if (!(file >> tag >> w >> h >> intensity >> roughness >> yaw >> pitch >> radius)
-        || (tag != "LTC1" && tag != "LTC2" && tag != "LTC3" && tag != "LTC4" && tag != "LTC5" && tag != "LTC6" && tag != "LTC7" && tag != "LTC8" && tag != "LTC9" && tag != "LTC10" && tag != "LTC11" && tag != "LTC12" && tag != "LTC13" && tag != "LTC14"))
+        || (tag != "LTC1" && tag != "LTC2" && tag != "LTC3" && tag != "LTC4" && tag != "LTC5" && tag != "LTC6" && tag != "LTC7" && tag != "LTC8" && tag != "LTC9" && tag != "LTC10" && tag != "LTC11" && tag != "LTC12" && tag != "LTC13" && tag != "LTC14" && tag != "LTC15"))
         throw std::runtime_error("Invalid preset header.");
 
     Camera view;
@@ -296,7 +303,7 @@ std::string Load(const fs::path& path, Camera& camera, Scene& scene)
         view.SetSpeed(Checked(speed, Camera::MinSpeed, Camera::MaxSpeed));
     }
 
-    const bool hasOcclusion = tag=="LTC13" || tag=="LTC14";
+    const bool hasOcclusion = tag=="LTC13" || tag=="LTC14" || tag=="LTC15";
     const bool hasPoints = tag=="LTC12" || hasOcclusion;
     const bool hasShadow = tag=="LTC11" || hasPoints;
     const bool hasShape = tag=="LTC9" || tag=="LTC10" || hasShadow;
@@ -382,7 +389,7 @@ std::string Load(const fs::path& path, Camera& camera, Scene& scene)
         Checked(next.ssao.strength, 0, OcclusionSettings::MaxStrength);
     }
     // Older files hold one light.
-    if (tag=="LTC14") ReadLights(file,next.lights);
+    if (tag=="LTC14" || tag=="LTC15") ReadLights(file,next.lights,tag=="LTC15");
     if (!(file >> std::ws).eof()) throw std::runtime_error("Invalid preset data.");
     // Snapshots never contain the model or the render path.
     next.model = scene.model;
@@ -709,6 +716,7 @@ std::string CommandParser::Execute(const std::string& line, Camera& camera, Scen
             l.Sweeping() ? "on" : "off", l.Phase(), l.Center().x);
         text += std::format(" shape={} yaw={} pitch={} roll={}",AreaLight::Keys[int(l.shape)],l.yaw,l.pitch,l.roll);
         text += std::format(" points={}",l.shadowPoints);
+        if (!l.name.empty()) text+=std::format(" name=\"{}\"",l.name);
         if (l.Radial()) text+=std::format(" radius={}",l.Radius());
         if (l.shape==AreaLight::Shape::Star) text+=std::format(" inner={}",l.Radius()*l.innerRatio);
         if (l.shape==AreaLight::Shape::Polygon) text+=std::format(" sides={}",l.sides);

@@ -9,7 +9,7 @@
 namespace {
 constexpr const char* keys[] = {"Sections", "Floor", "Model", "Shadows"};
 const std::vector<std::string> defaults[] = {
-    {"Camera", "Area Light", "Shadows & AO", "Floor Material", "Model", "Post Processing", "Presets"},
+    {"Camera", "Area Light", "Shadows & AO", "Model", "Floor Material", "Post Processing", "Presets"},
     {"Surface relief", "Texture maps"},
     {"Transform", "Material"},
     {"Shadows", "SSAO"}

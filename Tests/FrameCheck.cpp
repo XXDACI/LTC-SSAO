@@ -313,7 +313,12 @@ void CheckCommands()
     run("light.duplicate");
     Require(scene.selected == 3 && !scene.Light().enabled && scene.Light().sides == 9, "duplicate command");
     run("light.shape ellipse");
+    // Names may hold anything that a file or a label could trip over.
+    scene.lights[0].name = "Key light";
+    scene.lights[1].name = "\"a\\b\" ###x %s";
+    scene.lights[3].name = "\xE4\xB8\xBB\xE7\x81\xAF";
     const auto many = run("light.list");
+    Require(many.find("name=\"Key light\"") != std::string::npos, "name in the list");
     Require(std::ranges::count(many,'\n') == 3 && run("info").starts_with(many), "light list");
     for (const char* cmd : {"light.add", "light.duplicate", "light.select 0", "light.select 5", "light.select 1.5", "light.position 1 2",
           "light.position 0 51 0", "light.enabled maybe"}) {
@@ -324,7 +329,8 @@ void CheckCommands()
     run("reset");
     Require(scene.lights.size() == 1 && run("light.remove").starts_with("[ERROR]"), "reset leaves one light");
     run("load lights");
-    Require(run("light.list") == many && scene.selected == 0, "LTC14 light list");
+    Require(run("light.list") == many && scene.selected == 0, "LTC15 light list");
+    Require(scene.lights[1].name == "\"a\\b\" ###x %s" && scene.lights[2].name.empty(), "names survive a preset");
     std::ifstream saved("framecheck-presets/ltc-lights.txt");
     const std::string text((std::istreambuf_iterator<char>(saved)), {});
     // Cut the file anywhere: it either loads as a whole or changes nothing.
@@ -333,7 +339,9 @@ void CheckCommands()
         Require(run("load cut").starts_with("[ERROR]") && run("light.list") == many, "cut light list");
     }
     for (const auto& [good, bad] : {std::pair{"\n4\n","\n5\n"}, {"\n4\n","\n0\n"}, {"\n4\n","\n3\n"},
-          {"1 -3.5 1.25 2\n","1 -3.5 99 2\n"}, {" 9\nstar"," 65\nstar"}, {"\nstar 6","\nmoon 6"}}) {
+          {"1 -3.5 1.25 2\n","1 -3.5 99 2\n"}, {" 9\nstar"," 65\nstar"}, {"\nstar 6","\nmoon 6"},
+          {"\"Key light\"","Key"}, {"\"Key light\"","\"Key\tlight\""},
+          {"Key light","1234567890123456789012345678901234567890123456789"}}) {
         auto broken = text;
         const auto at = broken.rfind(good);
         Require(at != std::string::npos, "preset text");
@@ -1778,11 +1786,16 @@ void CheckFloors()
     run("save floor");
     run("reset");
     run("load floor");
-    Require(original==shot() && info==run("info"),"LTC14 preset round trip");
+    Require(original==shot() && info==run("info"),"LTC15 preset round trip");
     std::ifstream current("framecheck-presets/ltc-floor.txt");
     std::string body((std::istreambuf_iterator<char>(current)), {});
-    const std::string oneLight = "1\n1 0 2.5 -2.5\n";
-    Require(body.starts_with("LTC14\n") && body.ends_with(oneLight),"LTC14 format");
+    const std::string oneLight = "1\n1 0 2.5 -2.5\n", noName = "\"\"\n";
+    Require(body.starts_with("LTC15\n") && body.ends_with(oneLight+noName),"LTC15 format");
+    body.resize(body.size()-noName.size());
+    body.replace(0,5,"LTC14");
+    std::ofstream("framecheck-presets/ltc-old14.txt") << body;
+    run("load old14");
+    Require(original==shot() && info==run("info"),"LTC14 has no names");
     body.resize(body.size()-oneLight.size());
     body.replace(0,5,"LTC13");
     std::ofstream("framecheck-presets/ltc-old13.txt") << body;
@@ -2050,7 +2063,9 @@ void CheckPanel()
         ImGui::SetScrollY(controls,y);
         for (int i=0;i<3;++i) frame();
     };
-    scrollTo(8*step+2*(ImGui::GetTextLineHeightWithSpacing()+gap)+extra);
+    // Model sits above the floor. Folded, it takes one header.
+    controls->StateStorage.SetInt(controls->GetID("###Model"),0);
+    scrollTo(9*step+gap+2*(ImGui::GetTextLineHeightWithSpacing()+gap)+extra);
     drag(60,609+4*step+rows-extra,167,609+4*step+rows-extra);
     Require(scene.floor.Roughness()>.65f,"floor roughness slider");
     scrollTo(0);
@@ -2070,18 +2085,20 @@ void CheckPanel()
     Require(scene.floor.preset=="stone" && scene.floor.pom,"floor demo menu");
     capture("demo.rgba");
     const float hintHeight=ImGui::GetTextLineHeightWithSpacing();
-    const float fresnelY=323+hintHeight+step+gap; // Below the collapsed shadow header.
+    const float fresnelY=323+hintHeight+2*(step+gap); // Below the collapsed shadow and model headers.
     drag(22,fresnelY,22,fresnelY);
     Require(!scene.floor.fresnel,"Fresnel panel off");
     drag(22,fresnelY,22,fresnelY);
     Require(scene.floor.fresnel,"Fresnel panel on");
-    const float reliefY=376+2*step+gap+hintHeight;
+    const float reliefY=376+3*step+2*gap+hintHeight;
     drag(102,reliefY,102,reliefY);
     Require(!scene.floor.pom,"POM toggle");
     drag(22,reliefY,22,reliefY);
     Require(!scene.floor.maps[Material::Normal].enabled,"normal toggle");
     const auto stoneBase=scene.floor.maps[Material::Base].image;
-    drag(165,786+step+gap,165,786+step+gap); // Reset material
+    scrollTo(100);
+    drag(165,686+2*(step+gap),165,686+2*(step+gap)); // Reset material
+    scrollTo(0);
     Require(scene.floor.preset=="stone" && scene.floor.maps[Material::Base].image==stoneBase &&
             scene.floor.maps[Material::Normal].enabled && scene.floor.pom &&
             scene.floor.Roughness()==.36f, "panel reset must keep the selected stone");
@@ -2713,6 +2730,13 @@ void CheckLightHandles()
     scene.lights[0].SetSweeping(true);
     tap(ImGuiKey_W);
     p = grab(screen(scene.lights[0].Center()),ImGuizmo::MT_MOVE_Y);
+    // The handle may swing away between the last look and the click.
+    for (int i=0; i<9 && scene.lights[0].Sweeping(); ++i) {
+        button(false);
+        run("light.select 1");
+        click(screen(scene.lights[0].Center()));
+        p = grab(screen(scene.lights[0].Center()),ImGuizmo::MT_MOVE_Y);
+    }
     Require(!scene.lights[0].Sweeping(), "a grabbed light stops");
     tap(ImGuiKey_Escape); button(false);
     Require(scene.lights[0].Sweeping(), "swing after cancel");
@@ -2876,6 +2900,81 @@ void CheckLightHandles()
     undo();
     Require(scene.Light().Intensity() == typed, "undo both commands");
     std::cout << "Undo and redo passed." << std::endl;
+
+    // A double click on a row of the list renames the light.
+    run("light.preset warm-cool"); paint(2);
+    const auto rowId = [&](int i) { return ImHashStr("###row",0,ImHashData(&i,sizeof(i),controls->ID)); };
+    const auto rowAt = [&](int i) {
+        ImGui::SetScrollY(controls,0); paint(2);
+        for (float y=controls->InnerRect.Min.y; y<controls->InnerRect.Max.y; y+=4) {
+            move({160,y});
+            if (ImGui::GetCurrentContext()->HoveredId == rowId(i)) return ImVec2(160,y+4);
+        }
+        Require(false,"light row");
+        return ImVec2();
+    };
+    const auto rename = [&](int i) {
+        const auto place = rowAt(i);
+        const float usual = io.MouseDoubleClickTime;
+        io.MouseDoubleClickTime = 0; click(place);
+        io.MouseDoubleClickTime = 60; click(place);
+        io.MouseDoubleClickTime = usual;
+        paint(2);
+        Require(io.WantTextInput, "double click opens the name");
+    };
+    const auto type = [&](const char* text) { io.AddInputCharactersUTF8(text); paint(2); };
+    click(rowAt(1));
+    Require(!io.WantTextInput && scene.selected == 1, "one click only picks");
+    paint(60);
+    const auto plain = scene.lights;
+    rename(0);
+    type("  Key ###1 ");
+    Require(scene.lights == plain, "nothing changes while typing");
+    tap(ImGuiKey_Enter); paint();
+    Require(scene.lights[0].name == "Key ###1" && !io.WantTextInput && scene.selected == 0, "Enter renames");
+    undo();
+    Require(scene.lights == plain, "undo a name");
+    redo();
+    Require(scene.lights[0].name == "Key ###1", "redo a name");
+    rowAt(0); // The odd name must not change which row it is.
+    rename(0);
+    type("Key light");
+    click(rowAt(1));
+    Require(scene.lights[0].name == "Key light" && scene.selected == 1, "a click elsewhere renames");
+    // Esc keeps the old name, and holding it does not reach the program.
+    rename(0);
+    type("Wrong");
+    io.AddKeyEvent(ImGuiKey_Escape,true);
+    for (int i=0; i<10; ++i) { paint(); Require(io.WantCaptureKeyboard || ImGui::IsAnyItemActive(), "a held Esc closes the program"); }
+    io.AddKeyEvent(ImGuiKey_Escape,false); paint(3);
+    Require(scene.lights[0].name == "Key light" && !io.WantTextInput && !io.WantCaptureKeyboard, "Esc keeps the name");
+    // Enter without a change leaves the number free to follow the position.
+    rename(1);
+    tap(ImGuiKey_Enter); paint();
+    Require(scene.lights[1].name.empty(), "an untouched number is not a name");
+    // Copies count on, a reset keeps the name, and names stay with their light.
+    scene.selected = 0;
+    run("light.duplicate"); run("light.duplicate");
+    Require(scene.lights[2].name == "Key light 2" && scene.lights[3].name == "Key light 3", "copied names");
+    run("light.reset");
+    Require(scene.lights[3].name == "Key light 3", "reset keeps the name");
+    run("light.select 1"); run("light.remove");
+    Require(scene.lights[1].name == "Key light 2", "names after a removal");
+    scene.selected = 1;
+    scene.Light().name = std::string(45,'x')+"\xE7\x81\xAF";
+    run("light.duplicate");
+    Require(scene.Light().name == std::string(45,'x')+" 2", "long copied name");
+    paint(2);
+    rename(1);
+    io.AddKeyEvent(ImGuiKey_Delete,true); paint(); io.AddKeyEvent(ImGuiKey_Delete,false); paint();
+    tap(ImGuiKey_Enter); paint();
+    Require(scene.lights[1].name.empty(), "an empty box gives the number back");
+    // A box that disappears is forgotten.
+    rename(1);
+    type("Lost");
+    run("light.preset orange-blue"); run("light.remove"); paint(3);
+    Require(scene.lights.size() == 1 && scene.lights[0].name.empty() && !io.WantTextInput, "the light went away");
+    std::cout << "Light names passed." << std::endl;
 }
 
 // The history itself, without a window.
@@ -2988,7 +3087,7 @@ void CheckPanelOrder()
 
     start("");
     const auto original = saved();
-    Require(original.find("Sections=Camera|Area Light|Shadows & AO|Floor Material|Model|Post Processing|Presets\n") !=
+    Require(original.find("Sections=Camera|Area Light|Shadows & AO|Model|Floor Material|Post Processing|Presets\n") !=
             std::string::npos, "default panel order");
     foldAll();
 
@@ -3022,7 +3121,7 @@ void CheckPanelOrder()
     press(false);
     Require(saved() == original, "an interrupted drag must not reorder");
     drag(shadows, y-8);
-    Require(saved().find("Sections=Shadows & AO|Camera|Area Light|Floor Material|") != std::string::npos &&
+    Require(saved().find("Sections=Shadows & AO|Camera|Area Light|Model|") != std::string::npos &&
             !isOpen("Shadows & AO"), "drag a section to the top");
     Require(row(section("Shadows & AO")) < row(section("Camera")), "drawn order");
     drag(row(section("Camera")), row(section("Presets"))+20);
@@ -3066,7 +3165,7 @@ void CheckPanelOrder()
     start(whole);
     Require(saved() == changed, "order after restart");
     start("[PanelOrder][Control Panel]\nSections=Presets|Bogus|Presets|Camera\nFloor=\n\n");
-    Require(saved().find("Sections=Presets|Camera|Area Light|Shadows & AO|Floor Material|Model|Post Processing\n"
+    Require(saved().find("Sections=Presets|Camera|Area Light|Shadows & AO|Model|Floor Material|Post Processing\n"
                          "Floor=Surface relief|Texture maps\n") != std::string::npos, "damaged order");
     // View > Reset panel order.
     start(whole);

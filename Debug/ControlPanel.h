@@ -14,6 +14,13 @@
 class Renderer;
 class InputManager;
 
+// The light whose name is being typed in the list, -1 for none.
+struct LightRename {
+    int index = -1, frame = 0;
+    bool focus = false, escape = false;
+    char text[AreaLight::MaxName+1]{};
+};
+
 class ControlPanel {
 public:
     bool Initialize(const char* layout = "ltc-layout.ini");
@@ -75,5 +82,6 @@ private:
     PanelOrder order_;
     TransformGizmo gizmo_;
     SceneHistory history_;
+    LightRename rename_;
     bool typingCommand_ = false;
 };

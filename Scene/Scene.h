@@ -54,6 +54,7 @@ struct Scene {
     AreaLight FreshLight(int index) const {
         AreaLight light;
         if (index) light.shadowPoints = NewShadowPoints;
+        if (index < int(lights.size())) light.name = lights[index].name; // A reset keeps it.
         // One spot per light, so at least one is always free.
         for (float x : {0.f, 4.f, -4.f, 8.f}) {
             light.position.x = x;
@@ -70,10 +71,26 @@ struct Scene {
         selected = int(lights.size())-1;
         return true;
     }
+    // "Key" becomes "Key 2", then "Key 3". A light without a name stays without one.
+    std::string CopyName(std::string name) const {
+        if (name.empty()) return name;
+        if (name.size() > 2 && name[name.size()-2] == ' ' && name.back() >= '2' && name.back() <= '9')
+            name.resize(name.size()-2);
+        // Room for the number, without cutting a UTF-8 letter in half.
+        if (size_t end = AreaLight::MaxName-2; name.size() > end) {
+            while (end && (name[end] & 0xC0) == 0x80) --end;
+            name.resize(end);
+        }
+        for (char n='2'; ; ++n) {
+            const auto next = name+' '+n;
+            if (std::none_of(lights.begin(),lights.end(),[&](const AreaLight& l) { return l.name == next; })) return next;
+        }
+    }
     // A copy with the same settings beside the selected light.
     bool DuplicateLight() {
         if (int(lights.size()) == MaxLights) return false;
         auto copy = Light();
+        copy.name = CopyName(copy.name);
         const float step = (std::max)(copy.Width(),copy.Height())+.5f;
         const float side = copy.position.x+3*step > AreaLight::MaxPosition ? -step : step;
         const auto taken = [&] {

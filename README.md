@@ -107,6 +107,7 @@ Up to four lights, each with its own shadow.
 ![Move, rotate, scale, then duplicate a light and drag the copy away](Docs/Phase15/handles.jpg)
 
 - **Add light** adds one, **Duplicate** copies the selected one, **Delete light** removes it. The checkbox at the start of a row turns the light on or off.
+- Double-click a row to rename the light, for example to `Key light`. Enter or a click elsewhere keeps the name, **Esc** cancels, and an empty box brings back the number. Presets keep the names. Letters, digits and symbols only, no Chinese.
 - Click a light in the viewport to select it. The handles work the same way as for [models](#place-a-model-in-the-viewport).
 - **Warm / cool** and **Orange / blue** place two ready-made lights on both sides of the model.
 

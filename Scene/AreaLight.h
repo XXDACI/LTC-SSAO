@@ -1,5 +1,6 @@
 #pragma once
 #include <array>
+#include <string>
 #include <string_view>
 #include <vector>
 #include <cyVector.h>
@@ -14,6 +15,9 @@ public:
     static constexpr float MaxPosition = 50.0f;
     // A light that is off has no emitter, no light and no depth maps.
     bool enabled = true;
+    // Shown in the list. Empty shows "Light 1", "Light 2" and so on.
+    static constexpr int MaxName = 48; // bytes
+    std::string name;
     // The middle of the track. Center() is where the light is right now.
     cy::Vec3f position{0, 2.5f, -2.5f};
     cy::Vec3f color{1, 1, 1};

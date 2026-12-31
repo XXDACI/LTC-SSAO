@@ -139,10 +139,31 @@ void CameraControls(Camera& camera, bool& showTiming)
     ImGui::Checkbox("Frame time", &showTiming);
 }
 
-// One row per light. A click picks the one that the controls below change.
-// Returns true when the user picks or makes a light, so the viewport can show its handles.
-bool LightList(Scene& scene)
+// The text box in place of a name. Enter or a click elsewhere keeps the text, Esc drops it.
+void RenameLight(Scene& scene, LightRename& rename)
 {
+    auto& light=scene.lights[rename.index];
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    if (rename.focus) ImGui::SetKeyboardFocusHere();
+    rename.focus=false;
+    ImGui::InputText("##name",rename.text,sizeof(rename.text),ImGuiInputTextFlags_AutoSelectAll);
+    if (!ImGui::IsItemDeactivated()) return;
+    rename.escape=ImGui::IsKeyDown(ImGuiKey_Escape);
+    std::string text=rename.text;
+    text.erase(0,text.find_first_not_of(' '));
+    text.erase(text.find_last_not_of(' ')+1);
+    // An empty box and the untouched number both mean no name.
+    if (!rename.escape) light.name=text=="Light "+std::to_string(rename.index+1) ? "" : text;
+    rename.index=-1;
+}
+
+// One row per light. A click picks the one that the controls below change, a double click renames it.
+// Returns true when the user picks or makes a light, so the viewport can show its handles.
+bool LightList(Scene& scene, LightRename& rename)
+{
+    // Forget a box that was hidden or whose light is gone.
+    if (rename.index>=int(scene.lights.size()) || rename.frame!=ImGui::GetFrameCount()-1) rename.index=-1;
+    rename.frame=ImGui::GetFrameCount();
     bool picked=false;
     for (int i=0; i<int(scene.lights.size()); ++i) {
         auto& light=scene.lights[i];
@@ -157,10 +178,25 @@ bool LightList(Scene& scene)
             picked=true;
         }
         ImGui::SameLine();
-        const auto name="Light "+std::to_string(i+1)+"   "+AreaLight::Names[int(light.shape)]+(light.enabled ? "" : "   (off)");
-        if (ImGui::Selectable((name+"###row").c_str(),scene.selected==i)) {
-            scene.selected=i;
-            picked=true;
+        if (rename.index==i) RenameLight(scene,rename);
+        else {
+            const auto name=light.name.empty() ? "Light "+std::to_string(i+1) : light.name;
+            const float x=ImGui::GetCursorPosX();
+            if (ImGui::Selectable("###row",scene.selected==i)) {
+                scene.selected=i;
+                picked=true;
+            }
+            if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+                rename.index=i;
+                rename.focus=true;
+                name.copy(rename.text,AreaLight::MaxName);
+                rename.text[(std::min)(name.size(),size_t(AreaLight::MaxName))]=0;
+            }
+            ImGui::SetItemTooltip("Double-click to rename.");
+            // Drawn on top, because a # in a label has a meaning of its own.
+            ImGui::SameLine();
+            ImGui::SetCursorPosX(x);
+            ImGui::TextUnformatted((name+"   "+AreaLight::Names[int(light.shape)]+(light.enabled ? "" : "   (off)")).c_str());
         }
         ImGui::PopID();
     }
@@ -181,12 +217,14 @@ bool LightList(Scene& scene)
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
         ImGui::SetTooltip("Puts a copy of the selected light beside it. Up to %d lights.",Scene::MaxLights);
     ImGui::EndDisabled();
+    // Esc also closes the program. A key that is still held must not get there.
+    if (rename.escape && (rename.escape=ImGui::IsKeyDown(ImGuiKey_Escape))) ImGui::SetNextFrameWantCaptureKeyboard(true);
     return picked;
 }
 
-bool LightControls(Scene& scene, const Camera& camera)
+bool LightControls(Scene& scene, const Camera& camera, LightRename& rename)
 {
-    const bool picked=LightList(scene);
+    const bool picked=LightList(scene,rename);
     for (int i=0; i<int(std::size(Scene::PairNames)); ++i) {
         if (i) ImGui::SameLine();
         if (ImGui::Button(Scene::PairNames[i])) scene.SetLightPair(i,camera.Position());
@@ -770,7 +808,7 @@ void ControlPanel::Section(const std::string& name, int slot, Scene& scene, Came
     if (focusFloor_ || focusLight_) {
         const bool target = name == (focusLight_ ? "Area Light" : "Floor Material");
         if (target || name == "Floor Material") ImGui::SetNextItemOpen(true);
-        else if (name == "Camera" || name == "Area Light" || (focusFloor_ && name == "Shadows & AO"))
+        else if (name == "Camera" || name == "Area Light" || (focusFloor_ && (name == "Shadows & AO" || name == "Model")))
             ImGui::SetNextItemOpen(false);
         if (target) {
             const float y = ImGui::GetCursorPosY();
@@ -785,7 +823,7 @@ void ControlPanel::Section(const std::string& name, int slot, Scene& scene, Came
     if (!open) return;
     if (name == "Camera") CameraControls(camera, showTiming_);
     else if (name == "Area Light") {
-        if (LightControls(scene, camera)) gizmo_.ShowLight(scene);
+        if (LightControls(scene, camera, rename_)) gizmo_.ShowLight(scene);
     }
     else if (name == "Shadows & AO") DarkControls(scene, order_);
     else if (name == "Floor Material") {

@@ -107,6 +107,7 @@ flowchart LR
 ![移动、旋转、缩放，最后复制一盏再拖开](Docs/Phase15/handles.jpg)
 
 - **Add light** 加一盏，**Duplicate** 复制，**Delete light** 删除。列表里行首的勾是开关。
+- 双击列表里的一行可以改名字，比如 `Key light`。回车或点别处确定，**Esc** 取消，清空就变回 `Light 1` 这样的编号。名字会存进预设。只能用英文、数字和符号。
 - 在画面里点一下灯板就选中它，用法和[摆模型](#在视口里摆放模型)一样。
 - **Warm / cool** 和 **Orange / blue** 一点就在模型两侧摆好两盏灯。
 
@@ -179,7 +180,7 @@ RTX 5090 笔记本显卡，1920×1080，一盏灯，32 个影子点，只含场�
 
 ![石砖地板](Docs/Phase5/demo.png)
 
-点 **Scene → Floor demo** 看石砖特写。在 **4. Floor Material → Surface** 里换木板、瓷砖、混凝土、金属等材质，六种贴图（底色、法线、粗糙度、金属度、AO、高度）都能换成自己的。
+点 **Scene → Floor demo** 看石砖特写。在 **5. Floor Material → Surface** 里换木板、瓷砖、混凝土、金属等材质，六种贴图（底色、法线、粗糙度、金属度、AO、高度）都能换成自己的。
 
 | 平面 | 加法线贴图 | 再加视差 |
 | --- | --- | --- |
@@ -314,7 +315,7 @@ z = \frac{n f}{f - d\,(f - n)}
 \text{color} = \sum_{\text{lights}} \text{direct} + k_D \cdot \text{ambient} \cdot \text{AO}_{\text{map}} \cdot \text{openness}^{\,\text{strength}}
 ```
 
-环境光是 **4. Floor Material → Ambient**，默认 0.02。拖到 0.1，SSAO 看得最清楚。
+环境光是 **5. Floor Material → Ambient**，默认 0.02。拖到 0.1，SSAO 看得最清楚。
 
 ### 调整 SSAO
 
@@ -336,7 +337,7 @@ SSAO 在 1080p 下大约多花 1 到 1.7 毫秒，没有模型时自动跳过。
 
 ### 模型选择与导入
 
-在 **5. Model → Source** 选内置的花瓶、茶壶或圆环，或者点 **Import OBJ / FBX...** 打开自己的文件。模型会自动缩放到合适的大小。只支持静态模型，不读模型自带的贴图和动画，单个文件最大 128 MiB。
+在 **4. Model → Source** 选内置的花瓶、茶壶或圆环，或者点 **Import OBJ / FBX...** 打开自己的文件。模型会自动缩放到合适的大小。只支持静态模型，不读模型自带的贴图和动画，单个文件最大 128 MiB。
 
 ### 在视口里摆放模型
 
