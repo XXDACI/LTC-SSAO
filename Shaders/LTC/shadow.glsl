@@ -50,14 +50,16 @@ float PatchVisibility(int i, vec3 P, vec3 face)
     vec4 stepU = lightMatrix * vec4(patchU, 0.0);
     vec4 stepV = lightMatrix * vec4(patchV, 0.0);
     // Depth on the plane of the surface while the lookup moves sideways.
-    vec2 tilt = vec2(dot(face, patchU), dot(face, patchV)) / dot(face, P - eye);
+    // Grazing light would tilt it past real blockers and leak in, so limit it.
+    float drop = min(dot(face, P - eye), -0.1 * length(P - eye));
+    vec2 tilt = vec2(dot(face, patchU), dot(face, patchV)) / drop;
     // Near a contact the edge is narrower than the texels of the map, which would
     // show as teeth. Lookups then also move along the map, over MIN_WIDTH texels.
     float texel = 2.0 * q.w / float(textureSize(shadowMaps, 0).x);
     float patchTexels = min(length(stepU.xy), length(stepV.xy)) / texel;
     mat3 rows = transpose(mat3(lightMatrix)); // Right and up of the light camera.
     vec2 texelTilt = vec2(dot(face, normalize(rows[0])), dot(face, normalize(rows[1])))
-                   * points[i].eye.w * q.w / dot(face, P - eye);
+                   * points[i].eye.w * q.w / drop;
     // Stored depth = A + B / distance.
     float B = (lightMatrix * vec4(eye, 1.0)).z;
     float A = (q.z - B) / q.w;

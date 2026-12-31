@@ -1135,6 +1135,26 @@ void CheckShadows()
         std::cout<<"Foot shadow, scale "<<scale<<", light "<<size<<", "<<path<<": "<<teeth<<" pixels off a smooth edge"<<std::endl;
         Require(teeth<.13,"teeth on the edge of a contact shadow");
     }
+
+    // Grooves of an enlarged vase where every line to the light is blocked, but
+    // light would graze the surface. No stripes of light may leak in.
+    run(std::string("model.load ")+Model::Presets[0].path);
+    scene.light.SetSize(2.5f,2.5f);
+    struct Groove { float scale, z, yaw, radius; cy::Vec3f target; float exposure; int left; };
+    for (const auto& g : {Groove{4,4,-90,3,{-.5f,2,3.2f},2,0}, Groove{3,3,-70,4,{0,2.5f,3},1,400}})
+        for (auto path : {"forward","deferred"}) {
+            run("model.scale "+std::to_string(g.scale));
+            scene.modelPosition={0,0,g.z};
+            scene.post.exposure=g.exposure;
+            camera.SetOrbit(g.yaw,15,g.radius);
+            camera.SetTarget(g.target);
+            run(std::string("render.path ")+path);
+            const auto pixels=shot();
+            int leaks=0;
+            for (int y=0; y<H; ++y) for (int x=g.left; x<W; ++x) leaks+=pixels[4*(size_t(W)*y+x)+1]>1;
+            std::cout<<"Grooves, scale "<<g.scale<<", "<<path<<": "<<leaks<<" pixels leak light"<<std::endl;
+            Require(leaks<500,"light leaks into the grooves");
+        }
     points=1;
 
     // Pictures for the documentation.
