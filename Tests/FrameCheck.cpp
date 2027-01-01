@@ -4,6 +4,7 @@
 #include "Input/InputManager.h"
 #include "Scene/SceneHistory.h"
 #include "Debug/ControlPanel.h"
+#include "Debug/Language.h"
 #include <imgui.h>
 #include <imgui_internal.h>
 #include "Dependencies/ImGuizmo/ImGuizmo.h"
@@ -1948,7 +1949,7 @@ void CheckPanel()
     };
 
     auto window = [](const char* name) {
-        auto* win = ImGui::FindWindowByName(name);
+        auto* win = ImGui::FindWindowByName((std::string("###")+name).c_str());
         Require(win && win->DockNode && win->DockIsActive, name);
         return win;
     };
@@ -2270,7 +2271,7 @@ void CheckPanel()
     frame();
     Require(!log->DockIsActive, "log can undock");
     // Shared dock nodes still need a way to select either window.
-    ImGui::DockBuilderDockWindow("Debug Log", view->DockNode->ID);
+    ImGui::DockBuilderDockWindow("###Debug Log", view->DockNode->ID);
     for (int i=0; i<5; ++i) frame();
     Require(log->DockNode == view->DockNode && !view->DockNode->IsNoTabBar() &&
             view->DockNode->TabBar && view->DockNode->TabBar->Tabs.Size == 2, "shared scene tabs");
@@ -2639,7 +2640,7 @@ void CheckLightHandles()
     auto& io = ImGui::GetIO();
     // Where a point of the scene is in the window.
     auto screen = [&](const cy::Vec3f& p) {
-        const auto r = ImGui::FindWindowByName("Viewport")->InnerRect;
+        const auto r = ImGui::FindWindowByName("###Viewport")->InnerRect;
         const int w = int(r.GetWidth()), h = int(r.GetHeight());
         const auto c = camera.Frame(float(w)/h).viewProjection*cy::Vec4f(p,1.f);
         return ImVec2(r.Min.x+w*(.5f+.5f*c.x/c.w),r.Min.y+h*(.5f-.5f*c.y/c.w));
@@ -2878,7 +2879,7 @@ void CheckLightHandles()
     undo();
     Require(scene.Light().Width() == width, "a held key is one step");
     // Dragging a slider is one step. Typing in the command box keeps Ctrl+Z for the text.
-    auto* controls = ImGui::FindWindowByName("Control Panel");
+    auto* controls = ImGui::FindWindowByName("###Control Panel");
     ImGui::SetScrollY(controls,0); paint(2);
     const auto slider = ImHashStr("Intensity",0,controls->ID);
     float row = 0;
@@ -2892,7 +2893,7 @@ void CheckLightHandles()
     undo();
     Require(scene.Light().Intensity() == 2, "a slider drag is one step");
     redo();
-    const auto* log = ImGui::FindWindowByName("Debug Log");
+    const auto* log = ImGui::FindWindowByName("###Debug Log");
     click({log->Pos.x+60,log->InnerRect.Max.y-18});
     Require(io.WantTextInput, "command box");
     const auto typed = scene.Light().Intensity();
@@ -3050,7 +3051,7 @@ void CheckPanelOrder()
         Require(from != std::string::npos, "order is not saved");
         return ini.substr(from, ini.find("\n\n", from)-from);
     };
-    const auto controls = [] { return ImGui::FindWindowByName("Control Panel"); };
+    const auto controls = [] { return ImGui::FindWindowByName("###Control Panel"); };
     const auto open = [&](const char* name, int value) {
         controls()->StateStorage.SetInt(controls()->GetID((std::string("###")+name).c_str()), value);
     };
@@ -3625,6 +3626,123 @@ void CheckOcclusion()
     }
     std::cout << "Occlusion checks passed." << std::endl;
 }
+void CheckLanguage()
+{
+    // A translation is used as a format, so it must take the same values in the same order.
+    const auto formats = [](std::string_view text) {
+        std::string found;
+        for (size_t i=0; i+1<text.size(); ++i) {
+            if (text[i] != '%') continue;
+            const auto end = text[i+1] == '%' ? i+1 : text.find_first_of("dfsc", i);
+            Require(end != text.npos, "format in a translation");
+            found += text.substr(i, end-i+1);
+            i = end;
+        }
+        return found;
+    };
+    for (const auto& [english, chinese] : Language::Table())
+        Require(formats(english) == formats(chinese), english);
+
+    Renderer renderer;
+    Require(renderer.Initialize(), "language renderer");
+    Scene scene;
+    Camera camera;
+    InputManager input(camera, scene);
+    std::optional<ControlPanel> panel;
+    const auto frames = [&](int n) {
+        while (n--) panel->DrawFrame(renderer, scene, camera, input, 1280, 820);
+        Require(glGetError() == GL_NO_ERROR, "language render error");
+    };
+    const auto window = [](const char* name) {
+        auto* found = ImGui::FindWindowByName((std::string("###")+name).c_str());
+        Require(found && found->DockIsActive, name);
+        return found;
+    };
+    // The panel without the menu bar, which shows the frame rate.
+    const auto shot = [&](const char* file = nullptr) {
+        ImGui::GetIO().AddMousePosEvent(800, 400);
+        frames(3);
+        Pixels pixels(1280*820*4);
+        glReadBuffer(GL_BACK);
+        glReadPixels(0, 0, 1280, 820, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+        if (file) std::ofstream(file, std::ios::binary).write(reinterpret_cast<const char*>(pixels.data()), pixels.size());
+        pixels.resize(1280*780*4);
+        return pixels;
+    };
+    const auto choose = [&](int row) {
+        auto& io = ImGui::GetIO();
+        const auto* bar = ImGui::FindWindowByName("##MainMenuBar");
+        const auto id = ImHashStr(Label("Language"), 0, ImHashStr("##MenuBar", 0, bar->ID));
+        float x = 5;
+        for (; x < 640 && ImGui::GetCurrentContext()->HoveredId != id; x += 6) {
+            io.AddMousePosEvent(x, 10);
+            frames(1);
+        }
+        Require(x < 640, "language menu");
+        const auto click = [&] {
+            io.AddMouseButtonEvent(0, true); frames(1);
+            io.AddMouseButtonEvent(0, false); frames(2);
+        };
+        click();
+        const auto& menu = ImGui::GetCurrentContext()->OpenPopupStack;
+        Require(menu.Size == 1 && menu[0].Window, "language menu does not open");
+        const auto at = menu[0].Window->Pos;
+        io.AddMousePosEvent(at.x+30, at.y+ImGui::GetStyle().WindowPadding.y+(row+.5f)*ImGui::GetTextLineHeightWithSpacing());
+        frames(1);
+        click();
+    };
+
+    // A layout from before the editor had languages, with a wide panel and an order of its own.
+    const char* file = "framecheck-presets/language.ini";
+    std::ofstream(file) <<
+        "[Window][Control Panel]\nPos=0,24\nSize=420,796\nCollapsed=0\nDockId=0x00000001,0\n\n"
+        "[Window][Viewport]\nPos=424,24\nSize=856,640\nCollapsed=0\nDockId=0x00000003,1\n\n"
+        "[Window][Debug Log]\nPos=424,24\nSize=856,640\nCollapsed=0\nDockId=0x00000003,0\n\n"
+        "[Docking][Data]\n"
+        "DockSpace     ID=0xF1535047 Window=0x1BBC0F80 Pos=0,24 Size=1280,796 Split=X\n"
+        "  DockNode    ID=0x00000001 Parent=0xF1535047 SizeRef=420,796 Selected=0xF930105C\n"
+        "  DockNode    ID=0x00000003 Parent=0xF1535047 SizeRef=856,796 CentralNode=1 Selected=0x2D9FB795\n\n"
+        "[PanelOrder][Control Panel]\nSections=Presets|Camera|Area Light|Shadows & AO|Model|Floor Material|Post Processing\n\n";
+    panel.emplace();
+    Require(panel->Initialize(file), "language panel");
+    frames(5);
+    Require(!Language::Chinese(), "English is the default");
+    auto* controls = window("Control Panel");
+    auto* log = window("Debug Log");
+    Require(controls->Size.x == 420 && log->DockNode == window("Viewport")->DockNode, "old layout");
+    Require(Language::Available(), "no Chinese font");
+    for (const auto& text : Language::Table())
+        for (const char* c = text.chinese; *c;) {
+            unsigned int code;
+            c += ImTextCharFromUtf8(&code, c, nullptr);
+            Require(code < 128 || ImGui::GetFont()->FindGlyphNoFallback(ImWchar(code)), text.english);
+        }
+
+    controls->StateStorage.SetInt(controls->GetID("###Camera"), 0);
+    const auto english = shot("language-en.rgba");
+    choose(1);
+    Require(Language::Chinese() && std::string(Tr("Camera")) != "Camera" && std::string(Tr("no such text")) == "no such text",
+            "choose Chinese");
+    const auto chinese = shot("language-zh.rgba");
+    Require(chinese != english, "Chinese panel");
+    Require(controls == window("Control Panel") && log == window("Debug Log") && controls->Size.x == 420 &&
+            controls->StateStorage.GetInt(controls->GetID("###Camera"), 1) == 0, "the language must not touch the layout");
+    Require(Language::Line("[INFO] Scene reset.") == std::string("[INFO] ")+Tr("Scene reset.") &&
+            Language::Line("[ERROR] x: y") == "[ERROR] x: y", "log lines");
+
+    // The choice survives a restart, next to the order of the sections.
+    ImGui::SaveIniSettingsToDisk(file);
+    panel.reset();
+    panel.emplace();
+    Require(panel->Initialize(file), "Chinese panel after a restart");
+    frames(5);
+    controls = window("Control Panel");
+    controls->StateStorage.SetInt(controls->GetID("###Camera"), 0);
+    Require(Language::Chinese() && shot() == chinese, "language after a restart");
+    choose(0);
+    Require(!Language::Chinese() && shot() == english, "back to English");
+    std::cout << "Language checks passed." << std::endl;
+}
 } // namespace
 
 int main(int argc, char** argv)
@@ -3662,6 +3780,7 @@ int main(int argc, char** argv)
         CheckHistory();
         CheckLightHandles();
         CheckPanelOrder();
+        CheckLanguage();
         std::cout << "Controls and frame checks passed." << std::endl;
     } catch (const std::exception& error) {
         std::cerr << error.what() << std::endl;

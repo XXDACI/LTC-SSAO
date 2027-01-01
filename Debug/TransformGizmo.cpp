@@ -1,5 +1,6 @@
 #include "TransformGizmo.h"
 #include "CommandParser.h"
+#include "Language.h"
 #include "Camera/Camera.h"
 #include "Scene/Scene.h"
 #include <imgui.h>
@@ -207,9 +208,9 @@ void TransformGizmo::Toolbar(ImVec2 origin, int width)
     for (int i=0; i<4; ++i) {
         if (i) ImGui::SameLine();
         ImGui::PushStyleColor(ImGuiCol_Button, tool_==i ? IM_COL32(40,101,172,255) : IM_COL32(29,44,64,235));
-        if (ImGui::Button(w>=60*u ? names[i] : keys[i], {w,28*u}) && !dragging_) tool_ = Tool(i);
+        if (ImGui::Button(Label(w>=60*u ? names[i] : keys[i]), {w,28*u}) && !dragging_) tool_ = Tool(i);
         ImGui::PopStyleColor();
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s",tips[i]);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s",Tr(tips[i]));
     }
     ImGui::PopStyleVar(2);
 }

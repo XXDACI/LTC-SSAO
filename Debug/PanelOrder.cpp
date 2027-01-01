@@ -1,4 +1,5 @@
 #include "PanelOrder.h"
+#include "Language.h"
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <algorithm>
@@ -85,7 +86,7 @@ void PanelOrder::Title(List list, int slot)
         if (ImGui::ItemAdd(title, id)) ImGui::ButtonBehavior(title, id, &hovered, &held);
     }
     const bool dragged = list_ == list && slot_ == slot && !canceled_;
-    if (list_ < 0) ImGui::SetItemTooltip(list == Sections ? "Click to open or close. Drag to reorder." : "Drag to reorder.");
+    if (list_ < 0) ImGui::SetItemTooltip("%s", Tr(list == Sections ? "Click to open or close. Drag to reorder." : "Drag to reorder."));
 
     // Six dots on the right mark a title that can move.
     auto* draw = ImGui::GetWindowDrawList();
@@ -154,7 +155,7 @@ void PanelOrder::End(List list)
         window->DrawList->AddRectFilled({view.Min.x+4*u, y-1.5f*u}, {view.Max.x-4*u, y+1.5f*u},
                                         ImGui::GetColorU32(ImGuiCol_CheckMark), 1.5f*u);
     }
-    ImGui::SetTooltip("%s", names_[list][slot_].c_str());
+    ImGui::SetTooltip("%s", Tr(names_[list][slot_].c_str()));
     // Near the top or bottom edge the panel scrolls, faster further out.
     const float edge = 36*u;
     const float past = (std::min)(0.f, io.MousePos.y-view.Min.y-edge) + (std::max)(0.f, io.MousePos.y-view.Max.y+edge);

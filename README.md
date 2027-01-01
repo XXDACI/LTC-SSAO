@@ -355,6 +355,10 @@ SSAO costs about 1 to 1.7 ms at 1080p and is skipped when no model is loaded.
 
 The control panel is on the left, the viewport at the top right, and the log with its command line at the bottom right. Windows and panel sections can be dragged to new places. **F1** shows only the viewport, **F2** resets the layout, and **F11** toggles full screen.
 
+### Language
+
+The editor starts in English. **Language → 中文** switches every menu, panel and tooltip to Chinese at once, and the choice is kept for the next start. Commands and their replies stay in English. Controls with a less obvious name explain themselves when the mouse rests on them.
+
 ### Load a model
 
 Choose the built-in vase, teapot or torus in **Model → Source**, or use **Import OBJ / FBX...** to open your own file. Models are scaled to a suitable size. Only static models are supported. Their own textures and animations are not loaded, and a file can be up to 128 MiB.
@@ -459,7 +463,7 @@ With a number, a command changes the value. Without one, it shows the current va
 | `Shaders/SSAO/` | Sampling and blur |
 | `Shaders/Post/` | Post processing |
 | `Model/` | OBJ and FBX loading |
-| `Debug/` | Panels, commands and handles |
+| `Debug/` | Panels, languages, commands and handles |
 
 ## Dependencies and references
 

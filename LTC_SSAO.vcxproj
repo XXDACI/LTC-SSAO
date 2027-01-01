@@ -95,6 +95,8 @@
     <ClInclude Include="Dependencies\ImGuizmo\ImGuizmo.h" />
     <ClCompile Include="Debug\TransformGizmo.cpp" />
     <ClInclude Include="Debug\TransformGizmo.h" />
+    <ClCompile Include="Debug\Language.cpp"><AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions></ClCompile>
+    <ClInclude Include="Debug\Language.h" />
     <ClCompile Include="Debug\PanelOrder.cpp" />
     <ClInclude Include="Debug\PanelOrder.h" />
     <ClCompile Include="Debug\ControlPanel.cpp" />
